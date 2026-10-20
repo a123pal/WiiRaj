@@ -1,0 +1,5 @@
+// You will not learn anything if this is enabled.
+// Leave this file as is.
+{
+    "chat.disableAIFeatures": true
+}
