@@ -13,11 +13,11 @@
 #define PIN_CS   5
 
 // ADXL345 registers
-#define REG_DEVID        0x00
-#define REG_BW_RATE      0x2C
-#define REG_POWER_CTL    0x2D
-#define REG_DATA_FORMAT  0x31
-#define REG_DATAX0       0x32
+#define REG_DEVID       0x00
+#define REG_BW_RATE     0x2C
+#define REG_POWER_CTL   0x2D
+#define REG_DATA_FORMAT 0x31
+#define REG_DATAX0      0x32
 
 #define SAMPLE_PERIOD_US 100000
 
@@ -53,17 +53,11 @@ void adxl_read_xyz(float *x, float *y, float *z) {
     spi_read_blocking(SPI_PORT, 0x00, data, 6);
     gpio_put(PIN_CS, 1);
 
-    int16_t raw_x = (int16_t)(
-        (uint16_t)data[0] | ((uint16_t)data[1] << 8)
-    );
+    int16_t raw_x = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
 
-    int16_t raw_y = (int16_t)(
-        (uint16_t)data[2] | ((uint16_t)data[3] << 8)
-    );
+    int16_t raw_y = (int16_t)((uint16_t)data[2] | ((uint16_t)data[3] << 8));
 
-    int16_t raw_z = (int16_t)(
-        (uint16_t)data[4] | ((uint16_t)data[5] << 8)
-    );
+    int16_t raw_z = (int16_t)((uint16_t)data[4] | ((uint16_t)data[5] << 8));
 
     *x = raw_x * G_PER_LSB;
     *y = raw_y * G_PER_LSB;
@@ -75,9 +69,7 @@ int main() {
     sleep_ms(2000);
 
     spi_init(SPI_PORT, 1000 * 1000);
-    spi_set_format(SPI_PORT, 8,
-                   SPI_CPOL_1, SPI_CPHA_1,
-                   SPI_MSB_FIRST);
+    spi_set_format(SPI_PORT, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
 
     gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
     gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
@@ -121,14 +113,14 @@ int main() {
 
         uint64_t timestamp = time_us_64();
 
-        float magnitude = sqrtf(x*x + y*y + z*z);
+        float magnitude = sqrtf(x * x + y * y + z * z);
 
-        printf("%lu,%.4f,%.4f,%.4f,%.4f\n", (unsigned long)(timestamp / 1000), x, y, z, magnitude);
+        printf("%lu,%.4f,%.4f,%.4f,%.4f\n", (unsigned long)(timestamp / 1000),
+               x, y, z, magnitude);
 
         next_sample += SAMPLE_PERIOD_US;
 
-        int64_t remaining =
-            (int64_t)(next_sample - time_us_64());
+        int64_t remaining = (int64_t)(next_sample - time_us_64());
 
         if (remaining > 0) {
             sleep_us((uint64_t)remaining);
