@@ -4,8 +4,5 @@
 .vscode/launch.json
 .vscode/ipch
 .DS_Store
-.githooks/pre-commit
-.vscode/install-hooks.py
-.vscode/setup-hooks.bat
-.vscode/setup-hooks.sh
 compile_commands.json
+.cache/

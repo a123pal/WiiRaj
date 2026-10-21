@@ -1,5 +1,4 @@
-// You will not learn anything if this is enabled.
-// Leave this file as is.
 {
+    "editor.formatOnSave": true,
     "chat.disableAIFeatures": true
 }
