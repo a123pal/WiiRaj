@@ -1,4 +1,12 @@
 {
     "editor.formatOnSave": true,
-    "chat.disableAIFeatures": true
+    "chat.disableAIFeatures": true,
+    // make clangd find sdk
+    "clangd.arguments": [
+        "--background-index",
+        "--clang-tidy",
+        "--header-insertion=never",
+        "--compile-commands-dir=${workspaceFolder}",
+        "--query-driver=/home/colin/.platformio/packages/toolchain-*/bin/*"
+    ],
 }
