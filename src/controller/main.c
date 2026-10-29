@@ -42,8 +42,7 @@ int main() {
         if (adxl345_read(&a)) {
             float magnitude = sqrtf(a.x * a.x + a.y * a.y + a.z * a.z);
             printf("%lu,%.4f,%.4f,%.4f,%.4f\n",
-                   (unsigned long)to_ms_since_boot(get_absolute_time()), a.x,
-                   a.y, a.z, magnitude);
+                   (unsigned long)to_ms_since_boot(get_absolute_time()), a.x, a.y, a.z, magnitude);
         } else {
             printf("ADXL345 read failed\n");
         }
