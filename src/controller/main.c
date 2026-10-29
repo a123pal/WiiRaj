@@ -4,11 +4,10 @@
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
 
+#include "pins.h"
 #include "adxl345.h"
 
 #define ADXL_I2C      i2c1
-#define ADXL_SDA_PIN  6
-#define ADXL_SCL_PIN  7
 #define ADXL_I2C_RATE (400 * 1000)
 
 #define SAMPLE_PERIOD_US (100 * 1000)
