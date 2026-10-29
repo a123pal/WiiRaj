@@ -51,7 +51,9 @@ int main() {
     i2c_bus_init();
 
     while (!adxl345_init(ADXL_I2C)) {
-        printf("ADXL345 not detected\n");
+        if (LOG_ENABLED) {
+            printf("ADXL345 not detected\n");
+        }
         sleep_ms(1000);
     }
 
