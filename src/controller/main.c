@@ -1,9 +1,9 @@
 #include <stdio.h>
-#include <math.h>
 
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
 
+#include "log.h"
 #include "pins.h"
 #include "adxl345.h"
 #include "tilt.h"
@@ -63,16 +63,24 @@ int main() {
     tilt_init(&tilt_state, &first_accel);
     calibrate_orientation(&tilt_state);
 
-    printf("time_ms,x_g,y_g,z_g,mag_g\n");
+    if (LOG_ENABLED) {
+        printf("time_ms,raw_x,raw_y,raw_z,filt_x,filt_y,filt_z,in_x,in_y\n");
+    }
+
     while (true) {
         absolute_time_t next_sample = make_timeout_time_us(CONTROL_PERIOD_US);
         adxl345_accel_t a;
 
         if (adxl345_read(&a)) {
             tilt_input_t tilt_input = tilt_update(&tilt_state, &a);
-            float magnitude = sqrtf(a.x * a.x + a.y * a.y + a.z * a.z);
-            printf("%lu,%.4f,%.4f,%.4f,%.4f\n",
-                   (unsigned long)to_ms_since_boot(get_absolute_time()), a.x, a.y, a.z, magnitude);
+
+            if (LOG_ENABLED) {
+                const adxl345_accel_t* filtered_accel = &tilt_state.filtered_accel;
+                unsigned long time = to_ms_since_boot(get_absolute_time());
+                printf("%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f\n", time, a.x, a.y, a.z,
+                       filtered_accel->x, filtered_accel->y, filtered_accel->z, tilt_input.x,
+                       tilt_input.y);
+            }
         }
         else {
             printf("ADXL345 read failed\n");
