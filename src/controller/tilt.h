@@ -17,12 +17,12 @@ typedef struct {
 } tilt_input_t;
 
 // seeds the filter with the first sample
-void tilt_init(tilt_state_t* t, const adxl345_accel_t* first);
+void tilt_init(tilt_state_t* tilt_state, const adxl345_accel_t* first_accel);
 
 // filters one raw sample
-tilt_input_t tilt_update(tilt_state_t* t, const adxl345_accel_t* raw);
+tilt_input_t tilt_update(tilt_state_t* tilt_state, const adxl345_accel_t* raw_accel);
 
 // treats the current filtered orientation as level
-void tilt_set_neutral(tilt_state_t* t);
+void tilt_set_neutral(tilt_state_t* tilt_state);
 
 #endif
