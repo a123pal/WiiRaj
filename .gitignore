@@ -8,3 +8,4 @@
 .vscode/install-hooks.py
 .vscode/setup-hooks.bat
 .vscode/setup-hooks.sh
+record.py
