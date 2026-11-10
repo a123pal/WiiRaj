@@ -5,7 +5,7 @@
 #define DEG_TO_RAD(d) ((d) * (float)M_PI / 180.0f)
 
 // fraction of each new sample mixed into the filter, lower is smoother but more lag
-#define FILTER_ALPHA 0.1f
+#define FILTER_ALPHA 0.25f
 
 // tilt past MAX_TILT reads as full input
 // tilt within DEAD_ZONE reads as 0
