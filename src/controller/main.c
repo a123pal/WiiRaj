@@ -31,6 +31,7 @@ static void link_uart_init() {
     uart_init(LINK_UART, LINK_UART_RATE);
     gpio_set_function(LINK_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(LINK_RX_PIN, GPIO_FUNC_UART);
+    gpio_pull_up(LINK_RX_PIN);
 }
 
 // runs the filter for a moment, then calls that orientation level
