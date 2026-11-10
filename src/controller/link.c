@@ -16,8 +16,8 @@ void link_init(uart_inst_t* uart) {
 void link_send_state(const tilt_input_t* tilt, uint8_t buttons) {
     state_msg_t msg = {
         .buttons = buttons,
-        .tilt_x = (int16_t)(tilt->x * 32767),
-        .tilt_y = (int16_t)(tilt->y * 32767),
+        .tilt_x = (int16_t)(tilt->x * FIXED_POINT_SCALE_FACTOR),
+        .tilt_y = (int16_t)(tilt->y * FIXED_POINT_SCALE_FACTOR),
     };
     uint8_t frame[PROTOCOL_MAX_FRAME];
     uint32_t len = protocol_encode_state(tx_seq++, &msg, frame);

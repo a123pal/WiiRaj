@@ -184,6 +184,7 @@ bool protocol_parse_byte(protocol_parser_t* parser, uint8_t byte, protocol_frame
             return true;
         }
         // invalid frame
+        parser->crc_errors++;
         return protocol_parse_byte(parser, byte, out);
     }
     return false;

@@ -9,6 +9,9 @@
 #define PROTOCOL_OVERHEAD    5
 #define PROTOCOL_MAX_FRAME   (PROTOCOL_MAX_PAYLOAD + PROTOCOL_OVERHEAD)
 
+// fixed point conversion of float: 2^15 - 1
+#define FIXED_POINT_SCALE_FACTOR 32767.0f
+
 // increment whenever protocol changes
 #define PROTOCOL_VERSION 1
 
@@ -29,7 +32,7 @@ typedef struct {
 } protocol_frame_t;
 
 // mask of buttons held + tilt (controller -> base)
-// tilt is (−1,1) × 32767 (encode float as uint16_t)
+// tilt is (−1,1) * 32767 (encode float as fixed point uint16_t)
 typedef struct {
     uint8_t buttons;
     int16_t tilt_x;
@@ -62,6 +65,7 @@ typedef enum {
 typedef struct {
     parse_step_t step;
     uint8_t crc;            // running crc
+    uint32_t crc_errors;    // crc error counter
     uint8_t index;          // payload bytes received so far
     protocol_frame_t frame; // frame being assembled
 } protocol_parser_t;
