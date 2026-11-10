@@ -19,9 +19,10 @@ static void put_i16(int16_t in, uint8_t* out) {
     out[0] = (uint8_t)(in & 0xFF);
     out[1] = (uint8_t)(in >> 8);
 }
-static void get_i16(const uint8_t* in, int16_t out) {
-    out = (uint16_t)in[0];
+static int16_t get_i16(const uint8_t* in) {
+    int16_t out = (uint16_t)in[0];
     out = out | (uint16_t)in[1] << 8;
+    return out;
 }
 
 uint32_t protocol_encode(const protocol_frame_t* frame, uint8_t out[PROTOCOL_MAX_FRAME]) {
@@ -37,7 +38,7 @@ uint32_t protocol_encode(const protocol_frame_t* frame, uint8_t out[PROTOCOL_MAX
 
     // compute crc-8 checksum
     uint8_t crc = CRC_INIT;
-    for (int i = 0; i < (frame_len - 1); i++) {
+    for (int i = 1; i < (frame_len - 1); i++) {
         crc = crc8_update(crc, out[i]);
     }
     out[frame_len - 1] = crc;
@@ -105,11 +106,11 @@ bool protocol_parse_byte(protocol_parser_t* parser, uint8_t byte, protocol_frame
 void state_pack(const state_msg_t* in, uint8_t* payload) {
     payload[0] = in->buttons;
     put_i16(in->tilt_x, &payload[1]);
-    put_i16(in->tilt_x, &payload[3]);
+    put_i16(in->tilt_y, &payload[3]);
 }
 
 void state_unpack(const uint8_t* payload, state_msg_t* out) {
     out->buttons = payload[0];
-    get_i16(&payload[1], out->tilt_x);
-    get_i16(&payload[3], out->tilt_y);
+    out->tilt_x = get_i16(&payload[1]);
+    out->tilt_y = get_i16(&payload[3]);
 }

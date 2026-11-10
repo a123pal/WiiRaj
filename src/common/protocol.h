@@ -34,8 +34,8 @@ payload schemas
 // mask of buttons pressed + tilt (controller -> base)
 typedef struct {
     uint8_t buttons;
-    uint16_t tilt_x;
-    uint16_t tilt_y;
+    int16_t tilt_x;
+    int16_t tilt_y;
 } state_msg_t;
 #define STATE_MSG_LEN 5
 
