@@ -18,7 +18,7 @@ static link_stats_t stats;
 
 static uint8_t tx_seq = 0;
 static uint8_t last_rx_seq;
-static absolute_time_t last_rx_us;
+static absolute_time_t last_rx_time;
 
 static void rx_ring_push(uint8_t byte) {
     uint8_t next = rx_ring_head + 1; // uint8_t wraps back to zero by itself
@@ -47,7 +47,7 @@ static void uart_rx_handler() {
 // detect controller disconnect
 static void check_timeout() {
     if (input.connected &&
-        absolute_time_diff_us(last_rx_us, get_absolute_time()) > LINK_TIMEOUT_US) {
+        absolute_time_diff_us(last_rx_time, get_absolute_time()) > LINK_TIMEOUT_US) {
         input.connected = false;
         input.held = 0;
         input.tilt_x = 0.0f;
@@ -91,7 +91,7 @@ static void handle_state(protocol_frame_t* frame) {
     input.tilt_y = msg.tilt_y / FIXED_POINT_SCALE_FACTOR;
 
     input.connected = true;
-    last_rx_us = get_absolute_time();
+    last_rx_time = get_absolute_time();
 }
 
 void link_init(uart_inst_t* uart) {
