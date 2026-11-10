@@ -56,11 +56,11 @@ static void check_timeout() {
     }
 }
 
-static void handle_init(protocol_frame_t* frame) {
+static void handle_init(protocol_packet_t* packet) {
     stats.inits++;
     uint8_t version;
-    if (!protocol_decode_init(frame, &version)) {
-        stats.bad_frames++;
+    if (!protocol_decode_init(packet, &version)) {
+        stats.bad_packets++;
         return;
     }
     if (version != PROTOCOL_VERSION) {
@@ -70,16 +70,16 @@ static void handle_init(protocol_frame_t* frame) {
     input.held = 0; // reset old state
 }
 
-static void handle_state(protocol_frame_t* frame) {
+static void handle_state(protocol_packet_t* packet) {
     state_msg_t msg;
-    if (!protocol_decode_state(frame, &msg)) {
-        stats.bad_frames++;
+    if (!protocol_decode_state(packet, &msg)) {
+        stats.bad_packets++;
         return;
     }
-    if (input.connected && frame->seq != (uint8_t)(last_rx_seq + 1)) {
-        stats.seq_gaps += (frame->seq - last_rx_seq - 1);
+    if (input.connected && packet->seq != (uint8_t)(last_rx_seq + 1)) {
+        stats.seq_gaps += (packet->seq - last_rx_seq - 1);
     }
-    last_rx_seq = frame->seq;
+    last_rx_seq = packet->seq;
 
     uint8_t prev_held = input.held;
     input.held = msg.buttons;
@@ -105,21 +105,21 @@ void link_init(uart_inst_t* uart) {
 
 void link_poll() {
     uint8_t byte;
-    protocol_frame_t frame;
+    protocol_packet_t packet;
 
     while (rx_ring_pop(&byte)) {
-        if (!protocol_parse_byte(&parser, byte, &frame))
+        if (!protocol_parse_byte(&parser, byte, &packet))
             continue;
 
-        switch (frame.type) {
+        switch (packet.type) {
         case MSG_TYPE_INIT:
-            handle_init(&frame);
+            handle_init(&packet);
             break;
         case MSG_TYPE_STATE:
-            handle_state(&frame);
+            handle_state(&packet);
             break;
         default:
-            stats.bad_frames++;
+            stats.bad_packets++;
         }
     }
     check_timeout();
@@ -139,13 +139,13 @@ link_stats_t link_get_stats() {
 }
 
 void link_send_calibrate() {
-    uint8_t frame[PROTOCOL_MAX_FRAME];
-    uint32_t len = protocol_encode_calibrate(tx_seq++, frame);
-    uart_write_blocking(link_uart, frame, len);
+    uint8_t packet[PROTOCOL_MAX_PACKET];
+    uint32_t len = protocol_encode_calibrate(tx_seq++, packet);
+    uart_write_blocking(link_uart, packet, len);
 }
 
 void link_send_sfx(uint8_t sound_id) {
-    uint8_t frame[PROTOCOL_MAX_FRAME];
-    uint32_t len = protocol_encode_sfx(tx_seq++, sound_id, frame);
-    uart_write_blocking(link_uart, frame, len);
+    uint8_t packet[PROTOCOL_MAX_PACKET];
+    uint32_t len = protocol_encode_sfx(tx_seq++, sound_id, packet);
+    uart_write_blocking(link_uart, packet, len);
 }

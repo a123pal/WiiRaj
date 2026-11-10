@@ -13,7 +13,7 @@ typedef struct {
     uint32_t inits;
     bool version_mismatch;
     uint32_t ring_full;
-    uint32_t bad_frames;
+    uint32_t bad_packets;
     uint32_t seq_gaps;
     uint32_t timeouts;
 } link_stats_t;

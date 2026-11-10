@@ -26,7 +26,7 @@ int main() {
 
     if (LOG_ENABLED) {
         printf("time_ms,connected,held,pressed,released,tilt_x,tilt_y,"
-               "inits,version_mismatch,ring_full,bad_frames,seq_gaps,timeouts\n");
+               "inits,version_mismatch,ring_full,bad_packets,seq_gaps,timeouts\n");
     }
 
     uint32_t polls = 0;
@@ -41,7 +41,7 @@ int main() {
             printf("%lu,%d,0x%02x,0x%02x,0x%02x,%.3f,%.3f,%lu,%d,%lu,%lu,%lu,%lu\n", time,
                    input.connected, input.held, input.pressed, input.released, input.tilt_x,
                    input.tilt_y, (unsigned long)stats.inits, stats.version_mismatch,
-                   (unsigned long)stats.ring_full, (unsigned long)stats.bad_frames,
+                   (unsigned long)stats.ring_full, (unsigned long)stats.bad_packets,
                    (unsigned long)stats.seq_gaps, (unsigned long)stats.timeouts);
         }
 
