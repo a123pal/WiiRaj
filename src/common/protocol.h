@@ -9,7 +9,8 @@
 #define PROTOCOL_OVERHEAD    5
 #define PROTOCOL_MAX_FRAME   (PROTOCOL_MAX_PAYLOAD + PROTOCOL_OVERHEAD)
 
-#define CRC_INIT 0x00
+// increment whenever protocol changes
+#define PROTOCOL_VERSION 1
 
 // 'type' byte in frame that selects payload schema
 typedef enum {
@@ -27,11 +28,8 @@ typedef struct {
     uint8_t payload[PROTOCOL_MAX_PAYLOAD];
 } protocol_frame_t;
 
-/*
-payload schemas
-*/
-
-// mask of buttons pressed + tilt (controller -> base)
+// mask of buttons held + tilt (controller -> base)
+// tilt is (−1,1) × 32767 (encode float as uint16_t)
 typedef struct {
     uint8_t buttons;
     int16_t tilt_x;
@@ -40,23 +38,15 @@ typedef struct {
 #define STATE_MSG_LEN 5
 
 // signal ready + ensure protocol version matches (controller -> base)
-typedef struct {
-    uint8_t fw_version;
-} init_msg_t;
+// payload: protocol_version
 #define INIT_MSG_LEN 1
 
 // play sound effect (base -> controller)
-typedef struct {
-    uint8_t sound_id; // id of sound track
-} sfx_msg_t;
+// payload: sound_id
 #define SFX_MSG_LEN 1
 
 // user chooses to recenter controller (base -> controller, no payload)
 #define CALIBRATE_MSG_LEN 0
-
-/*
-parsing
-*/
 
 // which field the next byte belongs to
 typedef enum {
@@ -76,13 +66,22 @@ typedef struct {
     protocol_frame_t frame; // frame being assembled
 } protocol_parser_t;
 
-uint32_t protocol_encode(const protocol_frame_t* frame, uint8_t out[PROTOCOL_MAX_FRAME]);
+// encode: builds the whole frame, returns its length
+uint32_t protocol_encode_state(uint8_t seq, const state_msg_t* msg,
+                               uint8_t out[PROTOCOL_MAX_FRAME]);
+uint32_t protocol_encode_init(uint8_t seq, uint8_t protocol_version,
+                              uint8_t out[PROTOCOL_MAX_FRAME]);
+uint32_t protocol_encode_sfx(uint8_t seq, uint8_t sound_id, uint8_t out[PROTOCOL_MAX_FRAME]);
+uint32_t protocol_encode_calibrate(uint8_t seq, uint8_t out[PROTOCOL_MAX_FRAME]);
+
+// decode: false if the frame's type or length doesn't match
+bool protocol_decode_state(const protocol_frame_t* frame, state_msg_t* out);
+bool protocol_decode_init(const protocol_frame_t* frame, uint8_t* protocol_version);
+bool protocol_decode_sfx(const protocol_frame_t* frame, uint8_t* sound_id);
+bool protocol_decode_calibrate(const protocol_frame_t* frame);
 
 void protocol_parser_init(protocol_parser_t* parser);
 // feed one byte. returns true when a frame is complete
 bool protocol_parse_byte(protocol_parser_t* parser, uint8_t byte, protocol_frame_t* out);
-
-void state_pack(const state_msg_t* in, uint8_t* payload);
-void state_unpack(const uint8_t* payload, state_msg_t* out);
 
 #endif

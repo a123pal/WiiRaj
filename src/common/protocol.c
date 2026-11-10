@@ -1,7 +1,9 @@
 #include "protocol.h"
 
-// crc-8 checksum, init 0x00
 #define CRC8_POLY 0x07
+#define CRC_INIT  0x00
+
+// crc-8 checksum
 static uint8_t crc8_update(uint8_t crc, uint8_t byte) {
     crc ^= byte;
     for (int i = 0; i < 8; i++) {
@@ -19,31 +21,115 @@ static void put_i16(int16_t in, uint8_t* out) {
     out[0] = (uint8_t)(in & 0xFF);
     out[1] = (uint8_t)(in >> 8);
 }
+
 static int16_t get_i16(const uint8_t* in) {
     int16_t out = (uint16_t)in[0];
     out = out | (uint16_t)in[1] << 8;
     return out;
 }
 
-uint32_t protocol_encode(const protocol_frame_t* frame, uint8_t out[PROTOCOL_MAX_FRAME]) {
+static uint32_t protocol_encode(const protocol_frame_t* frame, uint8_t out[PROTOCOL_MAX_FRAME]) {
+    if (frame->payload_len > PROTOCOL_MAX_PAYLOAD)
+        return 0;
+
     // encode data
-    uint32_t frame_len = frame->payload_len + PROTOCOL_OVERHEAD;
+    uint16_t frame_len = frame->payload_len + PROTOCOL_OVERHEAD;
     out[0] = PROTOCOL_SYNC_BYTE;
     out[1] = frame->type;
     out[2] = frame->seq;
     out[3] = frame->payload_len;
-    for (int i = 0; i < frame->payload_len; i++) {
+    for (uint8_t i = 0; i < frame->payload_len; i++) {
         out[i + 4] = frame->payload[i];
     }
 
     // compute crc-8 checksum
     uint8_t crc = CRC_INIT;
-    for (int i = 1; i < (frame_len - 1); i++) {
+    for (uint16_t i = 1; i < (frame_len - 1); i++) {
         crc = crc8_update(crc, out[i]);
     }
     out[frame_len - 1] = crc;
 
     return frame_len;
+}
+
+static void state_msg_pack(const state_msg_t* in, uint8_t* payload) {
+    payload[0] = in->buttons;
+    put_i16(in->tilt_x, &payload[1]);
+    put_i16(in->tilt_y, &payload[3]);
+}
+
+static void state_msg_unpack(const uint8_t* payload, state_msg_t* out) {
+    out->buttons = payload[0];
+    out->tilt_x = get_i16(&payload[1]);
+    out->tilt_y = get_i16(&payload[3]);
+}
+
+uint32_t protocol_encode_state(uint8_t seq, const state_msg_t* msg,
+                               uint8_t out[PROTOCOL_MAX_FRAME]) {
+    protocol_frame_t frame = {
+        .type = MSG_TYPE_STATE,
+        .seq = seq,
+        .payload_len = STATE_MSG_LEN,
+    };
+    state_msg_pack(msg, frame.payload);
+    return protocol_encode(&frame, out);
+}
+
+uint32_t protocol_encode_init(uint8_t seq, uint8_t protocol_version,
+                              uint8_t out[PROTOCOL_MAX_FRAME]) {
+    protocol_frame_t frame = {
+        .type = MSG_TYPE_INIT,
+        .seq = seq,
+        .payload_len = INIT_MSG_LEN,
+        .payload = {protocol_version},
+    };
+    return protocol_encode(&frame, out);
+}
+
+uint32_t protocol_encode_sfx(uint8_t seq, uint8_t sound_id, uint8_t out[PROTOCOL_MAX_FRAME]) {
+    protocol_frame_t frame = {
+        .type = MSG_TYPE_SFX,
+        .seq = seq,
+        .payload_len = SFX_MSG_LEN,
+        .payload = {sound_id},
+    };
+    return protocol_encode(&frame, out);
+}
+
+uint32_t protocol_encode_calibrate(uint8_t seq, uint8_t out[PROTOCOL_MAX_FRAME]) {
+    protocol_frame_t frame = {
+        .type = MSG_TYPE_CALIBRATE,
+        .seq = seq,
+        .payload_len = CALIBRATE_MSG_LEN,
+    };
+    return protocol_encode(&frame, out);
+}
+
+bool protocol_decode_state(const protocol_frame_t* frame, state_msg_t* out) {
+    if (frame->type != MSG_TYPE_STATE || frame->payload_len != STATE_MSG_LEN)
+        return false;
+    state_msg_unpack(frame->payload, out);
+    return true;
+}
+
+bool protocol_decode_init(const protocol_frame_t* frame, uint8_t* protocol_version) {
+    if (frame->type != MSG_TYPE_INIT || frame->payload_len != INIT_MSG_LEN)
+        return false;
+    *protocol_version = frame->payload[0];
+    return true;
+}
+
+bool protocol_decode_sfx(const protocol_frame_t* frame, uint8_t* sound_id) {
+    if (frame->type != MSG_TYPE_SFX || frame->payload_len != SFX_MSG_LEN)
+        return false;
+    *sound_id = frame->payload[0];
+    return true;
+}
+
+bool protocol_decode_calibrate(const protocol_frame_t* frame) {
+    if (frame->type != MSG_TYPE_CALIBRATE || frame->payload_len != CALIBRATE_MSG_LEN)
+        return false;
+    return true;
 }
 
 void protocol_parser_init(protocol_parser_t* parser) {
@@ -101,16 +187,4 @@ bool protocol_parse_byte(protocol_parser_t* parser, uint8_t byte, protocol_frame
         return protocol_parse_byte(parser, byte, out);
     }
     return false;
-}
-
-void state_pack(const state_msg_t* in, uint8_t* payload) {
-    payload[0] = in->buttons;
-    put_i16(in->tilt_x, &payload[1]);
-    put_i16(in->tilt_y, &payload[3]);
-}
-
-void state_unpack(const uint8_t* payload, state_msg_t* out) {
-    out->buttons = payload[0];
-    out->tilt_x = get_i16(&payload[1]);
-    out->tilt_y = get_i16(&payload[3]);
 }
