@@ -22,5 +22,9 @@ typedef struct {
 void link_init(uart_inst_t* uart);
 // process received data from ring buffer
 void link_poll();
+input_t link_get_input();
+link_stats_t link_get_stats();
+void link_send_calibrate();
+void link_send_sfx(uint8_t sound_id);
 
 #endif

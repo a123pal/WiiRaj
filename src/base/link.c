@@ -18,7 +18,7 @@ static link_stats_t stats;
 
 static uint8_t tx_seq = 0;
 static uint8_t last_rx_seq;
-static uint32_t last_rx_us;
+static absolute_time_t last_rx_us;
 
 static void rx_ring_push(uint8_t byte) {
     uint8_t next = rx_ring_head + 1; // uint8_t wraps back to zero by itself
@@ -123,4 +123,29 @@ void link_poll() {
         }
     }
     check_timeout();
+}
+
+input_t link_get_input() {
+    input_t copy = input;
+
+    // read only once
+    input.pressed = 0;
+    input.released = 0;
+    return copy;
+}
+
+link_stats_t link_get_stats() {
+    return stats;
+}
+
+void link_send_calibrate() {
+    uint8_t frame[PROTOCOL_MAX_FRAME];
+    uint32_t len = protocol_encode_calibrate(tx_seq++, frame);
+    uart_write_blocking(link_uart, frame, len);
+}
+
+void link_send_sfx(uint8_t sound_id) {
+    uint8_t frame[PROTOCOL_MAX_FRAME];
+    uint32_t len = protocol_encode_sfx(tx_seq++, sound_id, frame);
+    uart_write_blocking(link_uart, frame, len);
 }
