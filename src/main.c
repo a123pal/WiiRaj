@@ -1,8 +1,12 @@
 #include <stdio.h>
+#include <stdint.h>
+#include <math.h>
+
 #include "pico/stdlib.h"
 #include "adxl345.h"
 
 #define REG_DEVID 0x00
+#define SAMPLE_PERIOD_US 100000
 
 int main(void) {
     stdio_init_all();
@@ -10,19 +14,59 @@ int main(void) {
 
     sleep_ms(2000);
 
+    uint8_t id = 0;
+
+    if (adxl345_read_register(REG_DEVID, &id) != 0 ||
+        id != 0xE5) {
+
+        printf("ADXL345 not detected\n");
+
+        while (true) {
+            sleep_ms(1000);
+        }
+    }
+
+    printf("ADXL345 detected: 0x%02X\n", id);
+
+    if (adxl345_configure() != 0) {
+        printf("ADXL345 configuration failed\n");
+
+        while (true) {
+            sleep_ms(1000);
+        }
+    }
+
+    printf("Measurement mode enabled\n");
+    printf("time_ms,x_g,y_g,z_g,mag_g\n");
+
+    uint64_t next_sample = time_us_64();
+
     while (true) {
-        uint8_t id = 0;
+        float x, y, z;
 
-        int result = adxl345_read_register(REG_DEVID, &id);
+        if (adxl345_read_xyz(&x, &y, &z) == 0) {
+            uint64_t timestamp = time_us_64();
 
-        if (result != 0) {
-            printf("I2C communication failed\n");
-        } else if (id == 0xE5) {
-            printf("ADXL345 detected: 0x%02X\n", id);
+            float magnitude = sqrtf(
+                x*x + y*y + z*z
+            );
+
+            printf("%lu,%.4f,%.4f,%.4f,%.4f\n",
+                   (unsigned long)(timestamp / 1000),
+                   x, y, z, magnitude);
         } else {
-            printf("Unexpected device ID: 0x%02X\n", id);
+            printf("Acceleration read failed\n");
         }
 
-        sleep_ms(1000);
+        next_sample += SAMPLE_PERIOD_US;
+
+        int64_t remaining =
+            (int64_t)(next_sample - time_us_64());
+
+        if (remaining > 0) {
+            sleep_us((uint64_t)remaining);
+        } else {
+            next_sample = time_us_64();
+        }
     }
 }
