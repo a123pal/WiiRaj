@@ -1,9 +1,11 @@
 #include "motion.h"
 #include "adxl345.h"
 #include "pico/stdlib.h"
+#include <math.h>
 
 #define CALIBRATION_SAMPLES 200
 #define ALPHA 0.3f
+#define TILT_THRESHOLD 0.25f
 
 static float offset_x = 0.0f;
 static float offset_y = 0.0f;
@@ -48,12 +50,10 @@ int motion_read(float *x, float *y, float *z) {
     if (adxl345_read_xyz(&raw_x, &raw_y, &raw_z) != 0)
         return -1;
 
-    // Apply calibration offsets
     raw_x -= offset_x;
     raw_y -= offset_y;
     raw_z -= offset_z;
 
-    // Apply low-pass filter
     filtered_x += ALPHA * (raw_x - filtered_x);
     filtered_y += ALPHA * (raw_y - filtered_y);
     filtered_z += ALPHA * (raw_z - filtered_z);
@@ -63,4 +63,25 @@ int motion_read(float *x, float *y, float *z) {
     *z = filtered_z;
 
     return 0;
+}
+
+motion_direction_t motion_get_direction(float x, float y) {
+    // Ignore small movements
+    if (fabsf(x) < TILT_THRESHOLD &&
+        fabsf(y) < TILT_THRESHOLD) {
+        return MOTION_NEUTRAL;
+    }
+
+    // Select the dominant axis
+    if (fabsf(x) >= fabsf(y)) {
+        if (x > 0)
+            return MOTION_RIGHT;
+        else
+            return MOTION_LEFT;
+    } else {
+        if (y > 0)
+            return MOTION_UP;
+        else
+            return MOTION_DOWN;
+    }
 }

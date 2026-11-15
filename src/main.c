@@ -1,6 +1,5 @@
 #include <stdio.h>
 #include <stdint.h>
-#include <math.h>
 
 #include "pico/stdlib.h"
 #include "adxl345.h"
@@ -51,7 +50,8 @@ int main(void) {
     }
 
     printf("Calibration complete\n");
-    printf("time_ms,x_g,y_g,z_g,mag_g\n");
+
+    int previous_direction = -1;
 
     uint64_t next_sample = time_us_64();
 
@@ -59,15 +59,35 @@ int main(void) {
         float x, y, z;
 
         if (motion_read(&x, &y, &z) == 0) {
-            uint64_t timestamp = time_us_64();
+            motion_direction_t direction =
+                motion_get_direction(x, y);
 
-            float magnitude = sqrtf(
-                x*x + y*y + z*z
-            );
+            // Print only when the direction changes
+            if ((int)direction != previous_direction) {
+                switch (direction) {
+                    case MOTION_NEUTRAL:
+                        printf("NEUTRAL\n");
+                        break;
 
-            printf("%lu,%.4f,%.4f,%.4f,%.4f\n",
-                   (unsigned long)(timestamp / 1000),
-                   x, y, z, magnitude);
+                    case MOTION_LEFT:
+                        printf("LEFT\n");
+                        break;
+
+                    case MOTION_RIGHT:
+                        printf("RIGHT\n");
+                        break;
+
+                    case MOTION_UP:
+                        printf("UP\n");
+                        break;
+
+                    case MOTION_DOWN:
+                        printf("DOWN\n");
+                        break;
+                }
+
+                previous_direction = (int)direction;
+            }
         } else {
             printf("Acceleration read failed\n");
         }
