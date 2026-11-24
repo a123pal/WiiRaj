@@ -26,7 +26,7 @@ int main() {
 
     if (LOG_ENABLED) {
         printf("time_ms,connected,held,pressed,released,tilt_x,tilt_y,"
-               "inits,version_mismatch,ring_full,bad_packets,seq_gaps,timeouts\n");
+               "inits,version_mismatch,ring_full,crc_errors,bad_packets,seq_gaps,timeouts\n");
     }
 
     uint32_t polls = 0;
@@ -38,11 +38,12 @@ int main() {
             input_t input = link_get_input();
             link_stats_t stats = link_get_stats();
             unsigned long time = to_ms_since_boot(get_absolute_time());
-            printf("%lu,%d,0x%02x,0x%02x,0x%02x,%.3f,%.3f,%lu,%d,%lu,%lu,%lu,%lu\n", time,
+            printf("%lu,%d,0x%02x,0x%02x,0x%02x,%.3f,%.3f,%lu,%d,%lu,%lu,%lu,%lu,%lu\n", time,
                    input.connected, input.held, input.pressed, input.released, input.tilt_x,
                    input.tilt_y, (unsigned long)stats.inits, stats.version_mismatch,
-                   (unsigned long)stats.ring_full, (unsigned long)stats.bad_packets,
-                   (unsigned long)stats.seq_gaps, (unsigned long)stats.timeouts);
+                   (unsigned long)stats.ring_full, (unsigned long)stats.crc_errors,
+                   (unsigned long)stats.bad_packets, (unsigned long)stats.seq_gaps,
+                   (unsigned long)stats.timeouts);
         }
 
         sleep_until(next_poll);
