@@ -77,7 +77,7 @@ static void handle_state(protocol_packet_t* packet) {
         return;
     }
     if (input.connected && packet->seq != (uint8_t)(last_rx_seq + 1)) {
-        stats.seq_gaps += (packet->seq - last_rx_seq - 1);
+        stats.seq_gaps += (uint8_t)(packet->seq - last_rx_seq - 1);
     }
     last_rx_seq = packet->seq;
 
@@ -135,6 +135,7 @@ input_t link_get_input() {
 }
 
 link_stats_t link_get_stats() {
+    stats.crc_errors = parser.crc_errors;
     return stats;
 }
 

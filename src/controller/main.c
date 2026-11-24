@@ -81,22 +81,32 @@ int main() {
     link_init(LINK_UART);
 
     if (LOG_ENABLED) {
-        printf("time_ms,raw_x,raw_y,raw_z,filt_x,filt_y,filt_z,in_x,in_y\n");
+        printf("time_ms,raw_x,raw_y,raw_z,filt_x,filt_y,filt_z,in_x,in_y,"
+               "calibrates,sfx,last_sfx_id,crc_errors,bad_packets\n");
     }
 
     while (true) {
         absolute_time_t next_sample = make_timeout_time_us(CONTROL_PERIOD_US);
         adxl345_accel_t a;
 
+        link_poll();
+
+        if (link_take_calibrate()) {
+            tilt_set_neutral(&tilt_state);
+        }
+
         if (adxl345_read(&a)) {
             tilt_input_t tilt_input = tilt_update(&tilt_state, &a);
 
             if (LOG_ENABLED) {
                 const adxl345_accel_t* filtered_accel = &tilt_state.filtered_accel;
+                link_stats_t stats = link_get_stats();
                 unsigned long time = to_ms_since_boot(get_absolute_time());
-                printf("%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f\n", time, a.x, a.y, a.z,
-                       filtered_accel->x, filtered_accel->y, filtered_accel->z, tilt_input.x,
-                       tilt_input.y);
+                printf("%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%lu,%lu,%u,%lu,%lu\n", time,
+                       a.x, a.y, a.z, filtered_accel->x, filtered_accel->y, filtered_accel->z,
+                       tilt_input.x, tilt_input.y, (unsigned long)stats.calibrates,
+                       (unsigned long)stats.sfx, stats.last_sfx_id, (unsigned long)stats.crc_errors,
+                       (unsigned long)stats.bad_packets);
             }
 
             link_send_state(&tilt_input, 0); // 0 as placeholder until buttons exist

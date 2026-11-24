@@ -134,6 +134,7 @@ bool protocol_decode_calibrate(const protocol_packet_t* packet) {
 
 void protocol_parser_init(protocol_parser_t* parser) {
     parser->step = PARSE_SYNC;
+    parser->crc_errors = 0;
 }
 
 bool protocol_parse_byte(protocol_parser_t* parser, uint8_t byte, protocol_packet_t* out) {
