@@ -1,13 +1,17 @@
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "pico/stdlib.h"
 
 #include "log.h"
 #include "pins.h"
 #include "link.h"
+#include "sd.h"
 
 #define LINK_UART      uart1
 #define LINK_UART_RATE 115200
+
+#define SD_SPI spi1
 
 #define POLL_PERIOD_US  16667 // 60Hz
 #define LOG_EVERY_POLLS 6     // 10Hz
@@ -19,9 +23,54 @@ static void link_uart_init() {
     gpio_pull_up(LINK_RX_PIN);
 }
 
+static void sd_spi_init() {
+    gpio_set_function(SD_MISO_PIN, GPIO_FUNC_SPI);
+    gpio_set_function(SD_SCK_PIN, GPIO_FUNC_SPI);
+    gpio_set_function(SD_MOSI_PIN, GPIO_FUNC_SPI);
+    gpio_pull_up(SD_MISO_PIN); // weak, external 10k still required
+
+    gpio_init(SD_CS_PIN);
+    gpio_put(SD_CS_PIN, 1);
+    gpio_set_dir(SD_CS_PIN, GPIO_OUT);
+}
+
+// boot counter on the card (to show mount read and write work)
+static void sd_boot_test() {
+    FRESULT res = sd_mount();
+    printf("sd mount: %d\n", res);
+    if (res != FR_OK) {
+        return;
+    }
+
+    FIL file;
+    char line[16];
+    unsigned long boots = 0;
+    if (f_open(&file, "BOOTS.TXT", FA_READ) == FR_OK) {
+        if (f_gets(line, sizeof(line), &file)) {
+            boots = strtoul(line, NULL, 10);
+        }
+        f_close(&file);
+    }
+
+    boots++;
+    res = f_open(&file, "BOOTS.TXT", FA_WRITE | FA_CREATE_ALWAYS);
+    if (res == FR_OK) {
+        f_printf(&file, "%lu\n", boots);
+        res = f_close(&file);
+    }
+    printf("sd boots: %lu (write result %d)\n", boots, res);
+}
+
 int main() {
     stdio_init_all();
     link_uart_init();
+    sd_spi_init();
+    sd_init(SD_SPI, SD_CS_PIN, SD_MOSI_PIN);
+
+    if (LOG_ENABLED) {
+        sd_boot_test();
+    }
+
     link_init(LINK_UART);
 
     if (LOG_ENABLED) {
