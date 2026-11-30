@@ -1,12 +1,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "hardware/clocks.h"
 #include "pico/stdlib.h"
 
 #include "log.h"
 #include "pins.h"
 #include "link.h"
 #include "sd.h"
+#include "canvas.h"
+#include "video/video.h"
 
 #define LINK_UART      uart1
 #define LINK_UART_RATE 115200
@@ -62,7 +65,20 @@ static void sd_boot_test() {
 }
 
 int main() {
+#ifdef VIDEO_60HZ
+    // 126 MHz system clock -> 25.2 MHz pixel clock -> standard 640x480 at 60 Hz
+    // the default 150 MHz gives a 30 MHz pixel clock, about 71 Hz, which some displays reject
+    set_sys_clock_khz(126000, true);
+#endif
     stdio_init_all();
+
+    // picture first, so an sd or link problem doesn't look like a video problem
+    video_init();
+    canvas_clear(C_BLACK);
+    canvas_text_center(100, "WIIRAJ", 4, C_YELLOW);
+    canvas_text_center(140, "HSTX VIDEO OK", 1, C_GRAY);
+    canvas_present();
+
     link_uart_init();
     sd_spi_init();
     sd_init(SD_SPI, SD_CS_PIN, SD_MOSI_PIN);
