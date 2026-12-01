@@ -23,6 +23,28 @@ FRESULT sd_mount() {
     return f_mount(&fs, "", 1);
 }
 
+int sd_read_file(const char* path, void* buf, size_t max_len) {
+    FIL file;
+    if (f_open(&file, path, FA_READ) != FR_OK) {
+        return -1;
+    }
+    UINT read = 0;
+    FRESULT res = f_read(&file, buf, max_len, &read);
+    f_close(&file);
+    return res == FR_OK ? (int)read : -1;
+}
+
+bool sd_write_file(const char* path, const void* buf, size_t len) {
+    FIL file;
+    if (f_open(&file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) {
+        return false;
+    }
+    UINT written = 0;
+    FRESULT res = f_write(&file, buf, len, &written);
+    FRESULT close_res = f_close(&file); // flushes to the card
+    return res == FR_OK && close_res == FR_OK && written == len;
+}
+
 // called by diskio.c:
 
 void disable_sdcard() {
