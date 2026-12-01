@@ -10,4 +10,8 @@
 #define SD_SCK_PIN  10
 #define SD_MOSI_PIN 11
 
+// hstx dvi output is GP12-GP19, fixed by the rp2350
+#define HSTX_FIRST_PIN 12
+#define HSTX_LAST_PIN  19
+
 #endif
