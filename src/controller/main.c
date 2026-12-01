@@ -10,8 +10,8 @@
 #include "tilt.h"
 #include "link.h"
 
-#define ADXL_I2C       i2c1
-#define ADXL_I2C_RATE  (400 * 1000)
+#define ADXL_I2C       i2c0
+#define ADXL_I2C_RATE  (100 * 1000)
 #define ADXL_SETTLE_MS 500
 
 #define LINK_UART      uart1
