@@ -9,6 +9,7 @@
 #include "adxl345.h"
 #include "tilt.h"
 #include "link.h"
+#include "protocol.h"
 
 #define ADXL_I2C       i2c0
 #define ADXL_I2C_RATE  (100 * 1000)
@@ -19,9 +20,6 @@
 
 #define CONTROL_PERIOD_US  (10 * 1000)
 #define BUTTON_DEBOUNCE_MS 20
-
-#define BUTTON_A_MASK (1u << 0)
-#define BUTTON_B_MASK (1u << 1)
 
 typedef struct {
     bool stable;
@@ -135,10 +133,12 @@ int main() {
 
     link_init(LINK_UART);
 
-    uint8_t prev_buttons = 0;
-
     if (LOG_ENABLED) {
-        printf("Controller ready\n");
+        printf("time_ms,raw_x,raw_y,raw_z,"
+               "filt_x,filt_y,filt_z,in_x,in_y,"
+               "calibrates,sfx,last_sfx_id,"
+               "crc_errors,bad_packets,"
+               "button_a,button_b,buttons\n");
     }
 
     while (true) {
@@ -154,15 +154,26 @@ int main() {
 
         uint8_t buttons = buttons_read();
 
-        if (LOG_ENABLED && buttons != prev_buttons) {
-            printf("A: %d | B: %d | Mask: 0x%02X\n", !!(buttons & BUTTON_A_MASK),
-                   !!(buttons & BUTTON_B_MASK), (unsigned int)buttons);
-        }
-
-        prev_buttons = buttons;
-
         if (adxl345_read(&a)) {
             tilt_input_t tilt_input = tilt_update(&tilt_state, &a);
+
+            if (LOG_ENABLED) {
+                const adxl345_accel_t* filtered_accel = &tilt_state.filtered_accel;
+
+                link_stats_t stats = link_get_stats();
+
+                unsigned long time = to_ms_since_boot(get_absolute_time());
+
+                printf("%lu,%.4f,%.4f,%.4f,"
+                       "%.4f,%.4f,%.4f,%.3f,%.3f,"
+                       "%lu,%lu,%u,%lu,%lu,%d,%d,%u\n",
+                       time, a.x, a.y, a.z, filtered_accel->x, filtered_accel->y, filtered_accel->z,
+                       tilt_input.x, tilt_input.y, (unsigned long)stats.calibrates,
+                       (unsigned long)stats.sfx, (unsigned int)stats.last_sfx_id,
+                       (unsigned long)stats.crc_errors, (unsigned long)stats.bad_packets,
+                       !!(buttons & BUTTON_A_MASK), !!(buttons & BUTTON_B_MASK),
+                       (unsigned int)buttons);
+            }
 
             link_send_state(&tilt_input, buttons);
         }
