@@ -17,7 +17,60 @@
 #define LINK_UART      uart1
 #define LINK_UART_RATE 115200
 
-#define CONTROL_PERIOD_US (10 * 1000) // 100 Hz
+#define CONTROL_PERIOD_US  (10 * 1000)
+#define BUTTON_DEBOUNCE_MS 20
+
+#define BUTTON_A_MASK (1u << 0)
+#define BUTTON_B_MASK (1u << 1)
+
+typedef struct {
+    bool stable;
+    bool last_raw;
+    uint32_t last_change_ms;
+} button_state_t;
+
+static button_state_t button_a;
+static button_state_t button_b;
+
+static void buttons_init() {
+    gpio_init(BUTTON_A_PIN);
+    gpio_set_dir(BUTTON_A_PIN, GPIO_IN);
+    gpio_pull_up(BUTTON_A_PIN);
+
+    gpio_init(BUTTON_B_PIN);
+    gpio_set_dir(BUTTON_B_PIN, GPIO_IN);
+    gpio_pull_up(BUTTON_B_PIN);
+}
+
+static bool button_update(button_state_t* button, uint pin) {
+    bool raw = !gpio_get(pin);
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+
+    if (raw != button->last_raw) {
+        button->last_raw = raw;
+        button->last_change_ms = now;
+    }
+
+    if (now - button->last_change_ms >= BUTTON_DEBOUNCE_MS) {
+        button->stable = raw;
+    }
+
+    return button->stable;
+}
+
+static uint8_t buttons_read() {
+    uint8_t mask = 0;
+
+    if (button_update(&button_a, BUTTON_A_PIN)) {
+        mask |= BUTTON_A_MASK;
+    }
+
+    if (button_update(&button_b, BUTTON_B_PIN)) {
+        mask |= BUTTON_B_MASK;
+    }
+
+    return mask;
+}
 
 static void i2c_bus_init() {
     i2c_init(ADXL_I2C, ADXL_I2C_RATE);
@@ -34,13 +87,12 @@ static void link_uart_init() {
     gpio_pull_up(LINK_RX_PIN);
 }
 
-// runs the filter for a moment, then calls that orientation level
 static void calibrate_orientation(tilt_state_t* tilt_state) {
-    // wait for readings to settle
     absolute_time_t settle_time = make_timeout_time_ms(ADXL_SETTLE_MS);
 
     while (!time_reached(settle_time)) {
         absolute_time_t next_sample = make_timeout_time_us(CONTROL_PERIOD_US);
+
         adxl345_accel_t a;
 
         if (adxl345_read(&a)) {
@@ -53,15 +105,16 @@ static void calibrate_orientation(tilt_state_t* tilt_state) {
         sleep_until(next_sample);
     }
 
-    // set neutral orientation
     tilt_set_neutral(tilt_state);
 }
 
 int main() {
     stdio_init_all();
     sleep_ms(2000);
+
     i2c_bus_init();
     link_uart_init();
+    buttons_init();
 
     while (!adxl345_init(ADXL_I2C)) {
         if (LOG_ENABLED) {
@@ -72,21 +125,25 @@ int main() {
 
     tilt_state_t tilt_state;
     adxl345_accel_t first_accel;
+
     while (!adxl345_read(&first_accel)) {
         sleep_ms(10);
     }
+
     tilt_init(&tilt_state, &first_accel);
     calibrate_orientation(&tilt_state);
 
     link_init(LINK_UART);
 
+    uint8_t prev_buttons = 0;
+
     if (LOG_ENABLED) {
-        printf("time_ms,raw_x,raw_y,raw_z,filt_x,filt_y,filt_z,in_x,in_y,"
-               "calibrates,sfx,last_sfx_id,crc_errors,bad_packets\n");
+        printf("Controller ready\n");
     }
 
     while (true) {
         absolute_time_t next_sample = make_timeout_time_us(CONTROL_PERIOD_US);
+
         adxl345_accel_t a;
 
         link_poll();
@@ -95,21 +152,19 @@ int main() {
             tilt_set_neutral(&tilt_state);
         }
 
+        uint8_t buttons = buttons_read();
+
+        if (LOG_ENABLED && buttons != prev_buttons) {
+            printf("A: %d | B: %d | Mask: 0x%02X\n", !!(buttons & BUTTON_A_MASK),
+                   !!(buttons & BUTTON_B_MASK), (unsigned int)buttons);
+        }
+
+        prev_buttons = buttons;
+
         if (adxl345_read(&a)) {
             tilt_input_t tilt_input = tilt_update(&tilt_state, &a);
 
-            if (LOG_ENABLED) {
-                const adxl345_accel_t* filtered_accel = &tilt_state.filtered_accel;
-                link_stats_t stats = link_get_stats();
-                unsigned long time = to_ms_since_boot(get_absolute_time());
-                printf("%lu,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3f,%lu,%lu,%u,%lu,%lu\n", time,
-                       a.x, a.y, a.z, filtered_accel->x, filtered_accel->y, filtered_accel->z,
-                       tilt_input.x, tilt_input.y, (unsigned long)stats.calibrates,
-                       (unsigned long)stats.sfx, stats.last_sfx_id, (unsigned long)stats.crc_errors,
-                       (unsigned long)stats.bad_packets);
-            }
-
-            link_send_state(&tilt_input, 0); // 0 as placeholder until buttons exist
+            link_send_state(&tilt_input, buttons);
         }
         else {
             printf("ADXL345 read failed\n");
