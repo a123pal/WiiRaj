@@ -97,13 +97,38 @@ static void calibrate_orientation(tilt_state_t* tilt_state) {
             tilt_update(tilt_state, &a);
         }
         else {
-            printf("ADXL345 read failed\n");
+            LOG("ADXL345 read failed\n");
         }
 
         sleep_until(next_sample);
     }
 
     tilt_set_neutral(tilt_state);
+}
+
+static void log_header() {
+    printf("time_ms,raw_x,raw_y,raw_z,"
+           "filt_x,filt_y,filt_z,in_x,in_y,"
+           "calibrates,sfx,last_sfx_id,"
+           "crc_errors,bad_packets,"
+           "button_a,button_b,buttons\n");
+}
+
+// one CSV row per sample
+static void log_sample(const adxl345_accel_t* raw, const tilt_state_t* tilt_state,
+                       const tilt_input_t* tilt_input, uint8_t buttons) {
+    const adxl345_accel_t* filtered = &tilt_state->filtered_accel;
+    link_stats_t stats = link_get_stats();
+    unsigned long time_ms = to_ms_since_boot(get_absolute_time());
+
+    printf("%lu,%.4f,%.4f,%.4f,"
+           "%.4f,%.4f,%.4f,%.3f,%.3f,"
+           "%lu,%lu,%u,%lu,%lu,%d,%d,%u\n",
+           time_ms, raw->x, raw->y, raw->z, filtered->x, filtered->y, filtered->z, tilt_input->x,
+           tilt_input->y, (unsigned long)stats.calibrates, (unsigned long)stats.sfx,
+           (unsigned int)stats.last_sfx_id, (unsigned long)stats.crc_errors,
+           (unsigned long)stats.bad_packets, !!(buttons & BUTTON_A_MASK),
+           !!(buttons & BUTTON_B_MASK), (unsigned int)buttons);
 }
 
 int main() {
@@ -115,9 +140,7 @@ int main() {
     buttons_init();
 
     while (!adxl345_init(ADXL_I2C)) {
-        if (LOG_ENABLED) {
-            printf("ADXL345 not detected\n");
-        }
+        LOG("ADXL345 not detected\n");
         sleep_ms(1000);
     }
 
@@ -134,11 +157,7 @@ int main() {
     link_init(LINK_UART);
 
     if (LOG_ENABLED) {
-        printf("time_ms,raw_x,raw_y,raw_z,"
-               "filt_x,filt_y,filt_z,in_x,in_y,"
-               "calibrates,sfx,last_sfx_id,"
-               "crc_errors,bad_packets,"
-               "button_a,button_b,buttons\n");
+        log_header();
     }
 
     while (true) {
@@ -158,27 +177,13 @@ int main() {
             tilt_input_t tilt_input = tilt_update(&tilt_state, &a);
 
             if (LOG_ENABLED) {
-                const adxl345_accel_t* filtered_accel = &tilt_state.filtered_accel;
-
-                link_stats_t stats = link_get_stats();
-
-                unsigned long time = to_ms_since_boot(get_absolute_time());
-
-                printf("%lu,%.4f,%.4f,%.4f,"
-                       "%.4f,%.4f,%.4f,%.3f,%.3f,"
-                       "%lu,%lu,%u,%lu,%lu,%d,%d,%u\n",
-                       time, a.x, a.y, a.z, filtered_accel->x, filtered_accel->y, filtered_accel->z,
-                       tilt_input.x, tilt_input.y, (unsigned long)stats.calibrates,
-                       (unsigned long)stats.sfx, (unsigned int)stats.last_sfx_id,
-                       (unsigned long)stats.crc_errors, (unsigned long)stats.bad_packets,
-                       !!(buttons & BUTTON_A_MASK), !!(buttons & BUTTON_B_MASK),
-                       (unsigned int)buttons);
+                log_sample(&a, &tilt_state, &tilt_input, buttons);
             }
 
             link_send_state(&tilt_input, buttons);
         }
         else {
-            printf("ADXL345 read failed\n");
+            LOG("ADXL345 read failed\n");
         }
 
         sleep_until(next_sample);

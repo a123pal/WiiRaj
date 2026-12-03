@@ -1,142 +1,206 @@
-// pong: you (left) against the computer (right), tilt left/right moves the paddle up/down
+// pong: you (left paddle) against the computer (right paddle).
+// tilting left/right moves your paddle up/down
 #include <string.h>
 
 #include "game.h"
 
-#define PADDLE_W 6
-#define MARGIN   12
-#define BALL     6
-#define PLAYER_X MARGIN
-#define AI_X     (CANVAS_W - MARGIN - PADDLE_W)
-#define SERVE_TICKS 60
+#define PADDLE_WIDTH      6
+#define SIDE_MARGIN       12
+#define PLAYER_PADDLE_X   SIDE_MARGIN
+#define CPU_PADDLE_X      (CANVAS_WIDTH - SIDE_MARGIN - PADDLE_WIDTH)
+#define BALL_SIZE         6
+#define SERVE_DELAY_TICKS 60
+#define SPEEDUP_PER_HIT   0.22f
+#define MAX_BOUNCE_SLOPE  0.8f // vertical speed off the very edge of a paddle, relative to total
+#define CPU_DEAD_ZONE     5.0f // the computer stops chasing when this close to its target
 
 static struct {
-    float player_y, ai_y, ball_x, ball_y, vx, vy;
-    float start_speed, max_speed, ai_speed;
-    int paddle_h, win_score;
-    int player_score, ai_score, rally, best_rally;
-    int serve_timer, serve_dir;
-    uint32_t rng;
-} g;
+    float player_y, cpu_y; // top edge of each paddle
+    float ball_x, ball_y;  // top left corner of the ball
+    float ball_vx, ball_vy;
+    float serve_speed, max_speed, cpu_speed;
+    int paddle_height;
+    int points_to_win, player_points, cpu_points;
+    int rally, best_rally; // player hits in a row, the score
+    int serve_timer;       // ticks until the ball moves
+    int serve_direction;   // -1 = toward the player, +1 = toward the computer
+    uint32_t random_state;
+} pong;
 
-static void serve(int toward) {
-    g.serve_timer = SERVE_TICKS;
-    g.serve_dir = toward;
-    g.rally = 0;
-    g.ball_x = (CANVAS_W - BALL) / 2.0f;
-    g.ball_y = PLAY_TOP + (PLAY_H - BALL) / 2.0f;
-    g.vx = g.vy = 0;
+static float paddle_lowest_y() {
+    return CANVAS_HEIGHT - pong.paddle_height;
 }
 
-static void pong_init(const config_t* cfg, uint32_t seed) {
-    memset(&g, 0, sizeof(g));
-    g.rng = seed | 1u;
-    g.start_speed = 2.5f * cfg->ball_speed / 100.0f;
-    g.max_speed = 6.5f * cfg->ball_speed / 100.0f;
-    g.ai_speed = 2.3f * cfg->ai_skill / 100.0f;
-    g.paddle_h = 40 * cfg->paddle_size / 100;
-    g.win_score = cfg->pong_win;
-    g.player_y = g.ai_y = PLAY_TOP + (PLAY_H - g.paddle_h) / 2.0f;
+static float paddle_centered_y() {
+    return PLAY_TOP + (PLAY_HEIGHT - pong.paddle_height) / 2.0f;
+}
+
+// puts the ball in the middle; it starts moving after a short delay
+static void serve(int direction) {
+    pong.serve_timer = SERVE_DELAY_TICKS;
+    pong.serve_direction = direction;
+    pong.rally = 0;
+    pong.ball_x = (CANVAS_WIDTH - BALL_SIZE) / 2.0f;
+    pong.ball_y = PLAY_TOP + (PLAY_HEIGHT - BALL_SIZE) / 2.0f;
+    pong.ball_vx = 0;
+    pong.ball_vy = 0;
+}
+
+static void launch_ball() {
+    float slope = (float)random_below(&pong.random_state, 1000) / 1000.0f - 0.5f; // -0.5..0.5
+    pong.ball_vx = pong.serve_speed * (float)pong.serve_direction;
+    pong.ball_vy = pong.serve_speed * slope;
+}
+
+static void pong_start(const config_t* config, uint32_t random_seed) {
+    memset(&pong, 0, sizeof(pong));
+    pong.random_state = random_seed | 1u;
+    pong.serve_speed = 2.5f * config->ball_speed / 100.0f;
+    pong.max_speed = 6.5f * config->ball_speed / 100.0f;
+    pong.cpu_speed = 2.3f * config->ai_skill / 100.0f;
+    pong.paddle_height = 40 * config->paddle_size / 100;
+    pong.points_to_win = config->pong_win;
+    pong.player_y = paddle_centered_y();
+    pong.cpu_y = pong.player_y;
     serve(+1);
 }
 
-// reflects the ball off a paddle and speeds it up; returns true on a hit
-static bool paddle_bounce(float px, float py, int toward) {
-    bool overlap = g.ball_x < px + PADDLE_W && g.ball_x + BALL > px && g.ball_y < py + g.paddle_h &&
-                   g.ball_y + BALL > py;
-    bool heading = (toward < 0 && g.vx < 0) || (toward > 0 && g.vx > 0);
-    if (!overlap || !heading) {
+// the computer only chases the ball when it's coming its way, so it can be beaten
+static void move_cpu_paddle() {
+    float target_y = paddle_centered_y();
+    if (pong.ball_vx > 0) {
+        target_y = pong.ball_y + BALL_SIZE / 2.0f - pong.paddle_height / 2.0f;
+    }
+    if (absf(target_y - pong.cpu_y) > CPU_DEAD_ZONE) {
+        pong.cpu_y += target_y > pong.cpu_y ? pong.cpu_speed : -pong.cpu_speed;
+    }
+    pong.cpu_y = clampf(pong.cpu_y, PLAY_TOP, paddle_lowest_y());
+}
+
+static void move_ball(uint32_t* sounds) {
+    pong.ball_x += pong.ball_vx;
+    pong.ball_y += pong.ball_vy;
+
+    float lowest_ball_y = CANVAS_HEIGHT - BALL_SIZE;
+    if (pong.ball_y < PLAY_TOP) {
+        pong.ball_y = PLAY_TOP;
+        pong.ball_vy = -pong.ball_vy;
+        *sounds |= SFX_BIT(SFX_WALL);
+    }
+    else if (pong.ball_y > lowest_ball_y) {
+        pong.ball_y = lowest_ball_y;
+        pong.ball_vy = -pong.ball_vy;
+        *sounds |= SFX_BIT(SFX_WALL);
+    }
+}
+
+// sends the ball back if it's touching the paddle and heading toward it, a little faster each
+// time. where it hits the paddle sets the angle. returns true on a hit
+static bool bounce_off_paddle(float paddle_x, float paddle_y, int paddle_side) {
+    bool touching = boxes_overlap(pong.ball_x, pong.ball_y, BALL_SIZE, BALL_SIZE, paddle_x,
+                                  paddle_y, PADDLE_WIDTH, pong.paddle_height);
+    bool heading_toward_paddle =
+        (paddle_side < 0 && pong.ball_vx < 0) || (paddle_side > 0 && pong.ball_vx > 0);
+    if (!touching || !heading_toward_paddle) {
         return false;
     }
-    float speed = absf(g.vx) + 0.22f;
-    if (speed > g.max_speed) {
-        speed = g.max_speed;
+
+    float speed = absf(pong.ball_vx) + SPEEDUP_PER_HIT;
+    if (speed > pong.max_speed) {
+        speed = pong.max_speed;
     }
-    // where on the paddle it hit decides the angle: -1 (top edge) .. +1 (bottom edge)
-    float offset = ((g.ball_y + BALL / 2.0f) - (py + g.paddle_h / 2.0f)) / (g.paddle_h / 2.0f);
-    g.vy = clampf(offset, -1.0f, 1.0f) * 0.8f * speed;
-    g.vx = (toward < 0 ? 1.0f : -1.0f) * speed;
-    g.ball_x = toward < 0 ? px + PADDLE_W : px - BALL; // can't hit the same paddle twice
+
+    // -1 at the top edge of the paddle, +1 at the bottom edge
+    float half_paddle = pong.paddle_height / 2.0f;
+    float ball_center_y = pong.ball_y + BALL_SIZE / 2.0f;
+    float hit_position = (ball_center_y - (paddle_y + half_paddle)) / half_paddle;
+
+    pong.ball_vy = clampf(hit_position, -1.0f, 1.0f) * MAX_BOUNCE_SLOPE * speed;
+    pong.ball_vx = paddle_side < 0 ? speed : -speed;
+    // move it clear of the paddle so it can't be hit twice
+    pong.ball_x = paddle_side < 0 ? paddle_x + PADDLE_WIDTH : paddle_x - BALL_SIZE;
     return true;
 }
 
-static game_result_t pong_step(const ctl_t* ctl, uint32_t* sfx) {
-    float lo = PLAY_TOP, hi = CANVAS_H - g.paddle_h;
-    g.player_y = lo + (ctl->x + 1.0f) * 0.5f * (hi - lo);
+static void bounce_off_paddles(uint32_t* sounds) {
+    if (bounce_off_paddle(PLAYER_PADDLE_X, pong.player_y, -1)) {
+        *sounds |= SFX_BIT(SFX_HIT);
+        pong.rally++;
+        if (pong.rally > pong.best_rally) {
+            pong.best_rally = pong.rally;
+        }
+    }
+    else if (bounce_off_paddle(CPU_PADDLE_X, pong.cpu_y, +1)) {
+        *sounds |= SFX_BIT(SFX_HIT);
+    }
+}
 
-    if (g.serve_timer > 0) {
-        if (--g.serve_timer == 0) {
-            float angle = (float)(rng_next(&g.rng) % 1000) / 1000.0f - 0.5f;
-            g.vx = g.start_speed * (float)g.serve_dir;
-            g.vy = g.start_speed * angle;
+static game_result_t check_for_point(uint32_t* sounds) {
+    bool past_cpu = pong.ball_x > CANVAS_WIDTH;
+    bool past_player = pong.ball_x + BALL_SIZE < 0;
+    if (!past_cpu && !past_player) {
+        return GAME_RUNNING;
+    }
+
+    *sounds |= SFX_BIT(SFX_POINT);
+    if (past_cpu) {
+        pong.player_points++;
+    }
+    else {
+        pong.cpu_points++;
+    }
+
+    if (pong.player_points >= pong.points_to_win) {
+        return GAME_WON;
+    }
+    if (pong.cpu_points >= pong.points_to_win) {
+        return GAME_LOST;
+    }
+    serve(past_cpu ? -1 : +1); // whoever lost the point receives the serve
+    return GAME_RUNNING;
+}
+
+static game_result_t pong_step(const game_input_t* input, uint32_t* sounds) {
+    pong.player_y = stick_to_range(input->stick_x, PLAY_TOP, paddle_lowest_y());
+
+    if (pong.serve_timer > 0) {
+        pong.serve_timer--;
+        if (pong.serve_timer == 0) {
+            launch_ball();
         }
         return GAME_RUNNING;
     }
 
-    // the computer only chases when the ball is coming its way, so it can be beaten
-    float target = g.vx > 0 ? g.ball_y + BALL / 2.0f - g.paddle_h / 2.0f
-                            : PLAY_TOP + (PLAY_H - g.paddle_h) / 2.0f;
-    if (absf(target - g.ai_y) > 5.0f) {
-        g.ai_y += target > g.ai_y ? g.ai_speed : -g.ai_speed;
-    }
-    g.ai_y = clampf(g.ai_y, lo, hi);
+    move_cpu_paddle();
+    move_ball(sounds);
+    bounce_off_paddles(sounds);
+    return check_for_point(sounds);
+}
 
-    g.ball_x += g.vx;
-    g.ball_y += g.vy;
-    if (g.ball_y < PLAY_TOP) {
-        g.ball_y = PLAY_TOP;
-        g.vy = -g.vy;
-        *sfx |= SFX_BIT(SFX_WALL);
+static void draw_center_line() {
+    for (int y = PLAY_TOP + 3; y < CANVAS_HEIGHT - 4; y += 14) {
+        canvas_rect(CANVAS_WIDTH / 2 - 1, y, 2, 7, COLOR_DARK_GRAY);
     }
-    else if (g.ball_y > CANVAS_H - BALL) {
-        g.ball_y = CANVAS_H - BALL;
-        g.vy = -g.vy;
-        *sfx |= SFX_BIT(SFX_WALL);
-    }
-
-    if (paddle_bounce(PLAYER_X, g.player_y, -1)) {
-        *sfx |= SFX_BIT(SFX_HIT);
-        if (++g.rally > g.best_rally) {
-            g.best_rally = g.rally;
-        }
-    }
-    else if (paddle_bounce(AI_X, g.ai_y, +1)) {
-        *sfx |= SFX_BIT(SFX_HIT);
-    }
-
-    if (g.ball_x + BALL < 0 || g.ball_x > CANVAS_W) {
-        bool player_scored = g.ball_x > CANVAS_W;
-        *sfx |= SFX_BIT(SFX_POINT);
-        if (player_scored) {
-            g.player_score++;
-        }
-        else {
-            g.ai_score++;
-        }
-        if (g.player_score >= g.win_score) {
-            return GAME_WON;
-        }
-        if (g.ai_score >= g.win_score) {
-            return GAME_LOST;
-        }
-        serve(player_scored ? -1 : 1); // the loser of the point receives
-    }
-    return GAME_RUNNING;
 }
 
 static void pong_draw() {
-    for (int y = PLAY_TOP + 3; y < CANVAS_H - 4; y += 14) {
-        canvas_rect(CANVAS_W / 2 - 1, y, 2, 7, C_DKGRAY);
-    }
-    canvas_number(CANVAS_W / 2 - 40, PLAY_TOP + 6, g.player_score, 3, C_GRAY);
-    canvas_number(CANVAS_W / 2 + 26, PLAY_TOP + 6, g.ai_score, 3, C_GRAY);
-    canvas_rect(PLAYER_X, (int)g.player_y, PADDLE_W, g.paddle_h, C_WHITE);
-    canvas_rect(AI_X, (int)g.ai_y, PADDLE_W, g.paddle_h, C_CYAN);
-    canvas_rect((int)g.ball_x, (int)g.ball_y, BALL, BALL, C_YELLOW);
+    draw_center_line();
+    canvas_number(CANVAS_WIDTH / 2 - 40, PLAY_TOP + 6, pong.player_points, 3, COLOR_GRAY);
+    canvas_number(CANVAS_WIDTH / 2 + 26, PLAY_TOP + 6, pong.cpu_points, 3, COLOR_GRAY);
+    canvas_rect(PLAYER_PADDLE_X, (int)pong.player_y, PADDLE_WIDTH, pong.paddle_height, COLOR_WHITE);
+    canvas_rect(CPU_PADDLE_X, (int)pong.cpu_y, PADDLE_WIDTH, pong.paddle_height, COLOR_CYAN);
+    canvas_rect((int)pong.ball_x, (int)pong.ball_y, BALL_SIZE, BALL_SIZE, COLOR_YELLOW);
 }
 
 static int pong_score() {
-    return g.best_rally;
+    return pong.best_rally;
 }
 
-const game_def_t pong_game = {"PONG", "RALLY", pong_init, pong_step, pong_draw, pong_score};
+const game_t pong_game = {
+    .name = "PONG",
+    .score_label = "RALLY",
+    .start = pong_start,
+    .step = pong_step,
+    .draw = pong_draw,
+    .score = pong_score,
+};

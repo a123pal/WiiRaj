@@ -1,64 +1,70 @@
 #include "canvas.h"
 
 #include <ctype.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
-uint8_t canvas[CANVAS_W * CANVAS_H];
+uint8_t canvas[CANVAS_WIDTH * CANVAS_HEIGHT];
 
 void canvas_clear(uint8_t color) {
     memset(canvas, color, sizeof(canvas));
 }
 
-void canvas_rect(int x, int y, int w, int h, uint8_t color) {
+void canvas_rect(int x, int y, int width, int height, uint8_t color) {
+    // clip to the canvas
     if (x < 0) {
-        w += x;
+        width += x;
         x = 0;
     }
     if (y < 0) {
-        h += y;
+        height += y;
         y = 0;
     }
-    if (x + w > CANVAS_W) {
-        w = CANVAS_W - x;
+    if (x + width > CANVAS_WIDTH) {
+        width = CANVAS_WIDTH - x;
     }
-    if (y + h > CANVAS_H) {
-        h = CANVAS_H - y;
+    if (y + height > CANVAS_HEIGHT) {
+        height = CANVAS_HEIGHT - y;
     }
-    if (w <= 0 || h <= 0) {
+    if (width <= 0 || height <= 0) {
         return;
     }
-    for (int row = y; row < y + h; ++row) {
-        memset(&canvas[row * CANVAS_W + x], color, (size_t)w);
+
+    for (int row = y; row < y + height; ++row) {
+        memset(&canvas[row * CANVAS_WIDTH + x], color, (size_t)width);
     }
 }
 
-void canvas_frame(int x, int y, int w, int h, uint8_t color) {
-    canvas_rect(x, y, w, 1, color);
-    canvas_rect(x, y + h - 1, w, 1, color);
-    canvas_rect(x, y, 1, h, color);
-    canvas_rect(x + w - 1, y, 1, h, color);
+void canvas_outline(int x, int y, int width, int height, uint8_t color) {
+    canvas_rect(x, y, width, 1, color);              // top
+    canvas_rect(x, y + height - 1, width, 1, color); // bottom
+    canvas_rect(x, y, 1, height, color);             // left
+    canvas_rect(x + width - 1, y, 1, height, color); // right
 }
 
-void canvas_circle(int cx, int cy, int r, uint8_t color) {
-    for (int dy = -r; dy <= r; ++dy) {
-        int half = 0;
-        while ((half + 1) * (half + 1) + dy * dy <= r * r) {
-            ++half;
+void canvas_circle(int center_x, int center_y, int radius, uint8_t color) {
+    // one horizontal line per row, as wide as the circle is at that height
+    for (int dy = -radius; dy <= radius; ++dy) {
+        int half_width = 0;
+        while ((half_width + 1) * (half_width + 1) + dy * dy <= radius * radius) {
+            ++half_width;
         }
-        canvas_rect(cx - half, cy + dy, 2 * half + 1, 1, color);
+        canvas_rect(center_x - half_width, center_y + dy, 2 * half_width + 1, 1, color);
     }
 }
 
-#define GLYPH_W 5
-#define GLYPH_H 7
+// text
+
+#define GLYPH_WIDTH  5
+#define GLYPH_HEIGHT 7
 
 typedef struct {
-    char c;
-    uint8_t rows[GLYPH_H]; // bit 4 = leftmost pixel
+    char character;
+    uint8_t rows[GLYPH_HEIGHT]; // one byte per row, bit 4 is the leftmost pixel
 } glyph_t;
 
-static const glyph_t glyphs[] = {
+static const glyph_t font[] = {
     {'0', {0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e}},
     {'1', {0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e}},
     {'2', {0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f}},
@@ -105,47 +111,59 @@ static const glyph_t glyphs[] = {
     {'>', {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}},
 };
 
-static int draw_char(int x, int y, char c, int scale, uint8_t color) {
-    c = (char)toupper((unsigned char)c);
-    for (unsigned i = 0; i < sizeof(glyphs) / sizeof(glyphs[0]); ++i) {
-        if (glyphs[i].c != c) {
-            continue;
+// NULL for a space or a character the font doesn't have
+static const glyph_t* find_glyph(char character) {
+    character = (char)toupper((unsigned char)character);
+    for (unsigned i = 0; i < sizeof(font) / sizeof(font[0]); ++i) {
+        if (font[i].character == character) {
+            return &font[i];
         }
-        for (int row = 0; row < GLYPH_H; ++row) {
-            for (int col = 0; col < GLYPH_W; ++col) {
-                if (glyphs[i].rows[row] & (1 << (GLYPH_W - 1 - col))) {
-                    canvas_rect(x + col * scale, y + row * scale, scale, scale, color);
-                }
+    }
+    return NULL;
+}
+
+static void draw_glyph(int x, int y, const glyph_t* glyph, int scale, uint8_t color) {
+    for (int row = 0; row < GLYPH_HEIGHT; ++row) {
+        for (int column = 0; column < GLYPH_WIDTH; ++column) {
+            bool pixel_on = glyph->rows[row] & (1 << (GLYPH_WIDTH - 1 - column));
+            if (pixel_on) {
+                canvas_rect(x + column * scale, y + row * scale, scale, scale, color);
             }
         }
-        break;
     }
-    return (GLYPH_W + 1) * scale; // space and unknown characters just advance
+}
+
+void canvas_text(int x, int y, const char* text, int scale, uint8_t color) {
+    int character_spacing = (GLYPH_WIDTH + 1) * scale;
+    for (; *text; ++text) {
+        const glyph_t* glyph = find_glyph(*text);
+        if (glyph) {
+            draw_glyph(x, y, glyph, scale, color);
+        }
+        x += character_spacing;
+    }
 }
 
 int canvas_text_width(const char* text, int scale) {
-    int n = (int)strlen(text);
-    return n ? n * (GLYPH_W + 1) * scale - scale : 0;
-}
-
-int canvas_text(int x, int y, const char* text, int scale, uint8_t color) {
-    int start = x;
-    for (; *text; ++text) {
-        x += draw_char(x, y, *text, scale, color);
+    int length = (int)strlen(text);
+    if (length == 0) {
+        return 0;
     }
-    return x - start;
+    // no gap after the last character
+    return length * (GLYPH_WIDTH + 1) * scale - scale;
 }
 
-void canvas_text_center(int y, const char* text, int scale, uint8_t color) {
-    canvas_text((CANVAS_W - canvas_text_width(text, scale)) / 2, y, text, scale, color);
+void canvas_text_centered(int y, const char* text, int scale, uint8_t color) {
+    int x = (CANVAS_WIDTH - canvas_text_width(text, scale)) / 2;
+    canvas_text(x, y, text, scale, color);
 }
 
-void canvas_text_right(int right_x, int y, const char* text, int scale, uint8_t color) {
+void canvas_text_right_aligned(int right_x, int y, const char* text, int scale, uint8_t color) {
     canvas_text(right_x - canvas_text_width(text, scale), y, text, scale, color);
 }
 
 void canvas_number(int x, int y, int value, int scale, uint8_t color) {
-    char buf[12];
-    snprintf(buf, sizeof(buf), "%d", value);
-    canvas_text(x, y, buf, scale, color);
+    char text[12];
+    snprintf(text, sizeof(text), "%d", value);
+    canvas_text(x, y, text, scale, color);
 }
