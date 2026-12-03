@@ -123,9 +123,7 @@ static void load_from_sd_card() {
     FRESULT result = sd_mount();
     app.sd_card_ok = result == FR_OK;
     gpio_put(LED_SD_FAIL_PIN, !app.sd_card_ok);
-    if (LOG_ENABLED) {
-        printf("sd mount: %d\n", result);
-    }
+    LOG("sd mount: %d\n", result);
     if (!app.sd_card_ok) {
         return;
     }
@@ -143,9 +141,7 @@ static void save_high_scores() {
     scores_pack(app.high_scores, file);
     bool saved = sd_write_file(SCORES_FILE, file, sizeof(file));
     saved = sd_write_file(SCORES_BACKUP_FILE, file, sizeof(file)) && saved;
-    if (LOG_ENABLED) {
-        printf("sd scores: %s\n", saved ? "saved" : "SAVE FAILED");
-    }
+    LOG("sd scores: %s\n", saved ? "saved" : "SAVE FAILED");
 }
 
 // for a card put in after power-up. scores earned without a card are kept
