@@ -8,8 +8,9 @@
 #define LINK_TIMEOUT_US (100 * 1000)
 
 static uint8_t rx_ring[RX_RING_SIZE];
-static volatile uint8_t rx_ring_head;
-static volatile uint8_t rx_ring_tail;
+// interrupt writes at head, link_poll reads at tail
+static volatile uint rx_ring_head;
+static volatile uint rx_ring_tail;
 
 static uart_inst_t* link_uart;
 static protocol_parser_t parser;
@@ -21,7 +22,7 @@ static uint8_t last_rx_seq;
 static absolute_time_t last_rx_time;
 
 static void rx_ring_push(uint8_t byte) {
-    uint8_t next = rx_ring_head + 1; // uint8_t wraps back to zero by itself
+    uint next = (rx_ring_head + 1) % RX_RING_SIZE;
     if (next == rx_ring_tail) {
         stats.ring_full++;
         return;
@@ -33,7 +34,8 @@ static void rx_ring_push(uint8_t byte) {
 static bool rx_ring_pop(uint8_t* byte) {
     if (rx_ring_head == rx_ring_tail)
         return false;
-    *byte = rx_ring[rx_ring_tail++];
+    *byte = rx_ring[rx_ring_tail];
+    rx_ring_tail = (rx_ring_tail + 1) % RX_RING_SIZE;
     return true;
 }
 
@@ -76,8 +78,11 @@ static void handle_state(protocol_packet_t* packet) {
         stats.bad_packets++;
         return;
     }
-    if (input.connected && packet->seq != (uint8_t)(last_rx_seq + 1)) {
-        stats.seq_gaps += (uint8_t)(packet->seq - last_rx_seq - 1);
+    // seq wraps from 255 to 0
+    uint8_t expected_seq = (uint8_t)(last_rx_seq + 1);
+    uint8_t packets_missed = (uint8_t)(packet->seq - expected_seq);
+    if (input.connected) {
+        stats.seq_gaps += packets_missed;
     }
     last_rx_seq = packet->seq;
 
