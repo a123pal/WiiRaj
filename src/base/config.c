@@ -3,6 +3,53 @@
 #include <ctype.h>
 #include <string.h>
 
+#define LINE_MAX_LENGTH 128 // longer lines are cut short
+#define NAME_MAX_LENGTH 23
+
+// settings
+
+typedef struct {
+    const char* name; // as written in WIIRAJ.CFG
+    size_t offset;    // where the value lives in config_t
+    int default_value, min, max;
+} setting_t;
+
+#define SETTING(field, default_value, min, max)                                                    \
+    {#field, offsetof(config_t, field), default_value, min, max}
+
+static const setting_t settings[] = {
+    SETTING(ball_speed, 100, 50, 200), SETTING(paddle_size, 100, 50, 200),
+    SETTING(ai_skill, 100, 50, 200),   SETTING(pong_win, 7, 1, 21),
+    SETTING(hockey_win, 5, 1, 15),     SETTING(breakout_lives, 3, 1, 9),
+    SETTING(racing_lives, 3, 1, 9),    SETTING(tilt_gain, 180, 50, 400),
+    SETTING(tilt_invert_x, 0, 0, 1),   SETTING(tilt_invert_y, 0, 0, 1),
+};
+#define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
+
+static int* setting_value(config_t* config, const setting_t* setting) {
+    return (int*)((char*)config + setting->offset);
+}
+
+static const setting_t* find_setting(const char* name) {
+    for (size_t i = 0; i < SETTING_COUNT; ++i) {
+        if (strcmp(settings[i].name, name) == 0) {
+            return &settings[i];
+        }
+    }
+    return NULL;
+}
+
+static int clamp_int(int value, int min, int max) {
+    if (value < min) {
+        return min;
+    }
+    if (value > max) {
+        return max;
+    }
+    return value;
+}
+
+// levels built into the firmware, used when the card has no LEVELS.TXT
 static const char* const default_levels[][LEVEL_ROWS] = {
     {"..........", "1111111111", "2222222222", "3333333333", "4444444444", "..........",
      "..........", ".........."},
@@ -11,178 +58,204 @@ static const char* const default_levels[][LEVEL_ROWS] = {
     {"XXXXXXXXXX", "3.3.3.3.3.", ".4.4.4.4.4", "5.5.5.5.5.", ".6.6.6.6.6", "7.7.7.7.7.",
      "1111111111", ".........."},
 };
+#define DEFAULT_LEVEL_COUNT (int)(sizeof(default_levels) / sizeof(default_levels[0]))
 
 static uint8_t brick_from_char(char c) {
     if (c >= '1' && c <= '7') {
         return (uint8_t)(c - '0');
     }
-    return (c == 'X' || c == 'x') ? 8 : 0;
+    if (c == 'X' || c == 'x') {
+        return BRICK_HARD;
+    }
+    return BRICK_NONE;
 }
 
-void config_defaults(config_t* cfg) {
-    memset(cfg, 0, sizeof(*cfg));
-    cfg->ball_speed = 100;
-    cfg->paddle_size = 100;
-    cfg->ai_skill = 100;
-    cfg->pong_win = 7;
-    cfg->hockey_win = 5;
-    cfg->breakout_lives = 3;
-    cfg->racing_lives = 3;
-    cfg->tilt_gain = 180;
-    cfg->tilt_invert_x = false;
-    cfg->tilt_invert_y = false;
+void config_defaults(config_t* config) {
+    memset(config, 0, sizeof(*config));
+    for (size_t i = 0; i < SETTING_COUNT; ++i) {
+        *setting_value(config, &settings[i]) = settings[i].default_value;
+    }
 
-    cfg->level_count = (int)(sizeof(default_levels) / sizeof(default_levels[0]));
-    for (int l = 0; l < cfg->level_count; ++l) {
-        for (int r = 0; r < LEVEL_ROWS; ++r) {
-            for (int c = 0; c < LEVEL_COLS; ++c) {
-                cfg->levels[l][r][c] = brick_from_char(default_levels[l][r][c]);
+    config->level_count = DEFAULT_LEVEL_COUNT;
+    for (int level = 0; level < DEFAULT_LEVEL_COUNT; ++level) {
+        for (int row = 0; row < LEVEL_ROWS; ++row) {
+            for (int column = 0; column < LEVEL_COLUMNS; ++column) {
+                char c = default_levels[level][row][column];
+                config->levels[level][row][column] = brick_from_char(c);
             }
         }
     }
 }
 
-static int clampi(int v, int lo, int hi) {
-    return v < lo ? lo : (v > hi ? hi : v);
-}
+// reading text files
 
-static bool set_value(config_t* cfg, const char* key, int v) {
-    if (strcmp(key, "ball_speed") == 0) {
-        cfg->ball_speed = clampi(v, 50, 200);
+// copies the line starting at *position into line (without the newline) and moves *position
+// to the start of the next line. returns false when there are no lines left
+static bool read_line(const char* text, size_t length, size_t* position, char* line,
+                      size_t line_size) {
+    if (*position >= length) {
+        return false;
     }
-    else if (strcmp(key, "paddle_size") == 0) {
-        cfg->paddle_size = clampi(v, 50, 200);
+    size_t line_length = 0;
+    while (*position < length && text[*position] != '\n') {
+        if (line_length + 1 < line_size) {
+            line[line_length++] = text[*position];
+        }
+        ++*position;
     }
-    else if (strcmp(key, "ai_skill") == 0) {
-        cfg->ai_skill = clampi(v, 50, 200);
-    }
-    else if (strcmp(key, "pong_win") == 0) {
-        cfg->pong_win = clampi(v, 1, 21);
-    }
-    else if (strcmp(key, "hockey_win") == 0) {
-        cfg->hockey_win = clampi(v, 1, 15);
-    }
-    else if (strcmp(key, "breakout_lives") == 0) {
-        cfg->breakout_lives = clampi(v, 1, 9);
-    }
-    else if (strcmp(key, "racing_lives") == 0) {
-        cfg->racing_lives = clampi(v, 1, 9);
-    }
-    else if (strcmp(key, "tilt_gain") == 0) {
-        cfg->tilt_gain = clampi(v, 50, 400);
-    }
-    else if (strcmp(key, "tilt_invert_x") == 0) {
-        cfg->tilt_invert_x = v != 0;
-    }
-    else if (strcmp(key, "tilt_invert_y") == 0) {
-        cfg->tilt_invert_y = v != 0;
-    }
-    else {
-        return false; // unknown key
-    }
+    line[line_length] = '\0';
+    ++*position; // past the newline
     return true;
 }
 
-int config_parse(config_t* cfg, const char* text, size_t len) {
-    int applied = 0;
-    size_t i = 0;
-    while (i < len) {
-        // one line at a time
-        char key[24];
-        size_t k = 0;
-        while (i < len && (text[i] == ' ' || text[i] == '\t')) {
-            ++i;
-        }
-        while (i < len && (isalnum((unsigned char)text[i]) || text[i] == '_')) {
-            if (k < sizeof(key) - 1) {
-                key[k++] = (char)tolower((unsigned char)text[i]);
-            }
-            ++i;
-        }
-        key[k] = '\0';
-        while (i < len && (text[i] == ' ' || text[i] == '\t' || text[i] == '=')) {
-            ++i;
-        }
-        bool have_digit = false, negative = false;
-        int value = 0;
-        if (i < len && text[i] == '-') {
-            negative = true;
-            ++i;
-        }
-        while (i < len && isdigit((unsigned char)text[i])) {
-            if (value < 100000) {
-                value = value * 10 + (text[i] - '0');
-            }
-            have_digit = true;
-            ++i;
-        }
-        if (k > 0 && have_digit && set_value(cfg, key, negative ? -value : value)) {
-            ++applied;
-        }
-        while (i < len && text[i] != '\n') { // skip the rest, including comments
-            ++i;
-        }
-        ++i;
-    }
-    return applied;
+static bool is_blank(char c) {
+    return c == ' ' || c == '\t' || c == '\r';
 }
 
-int config_parse_levels(config_t* cfg, const char* text, size_t len) {
-    static uint8_t parsed[MAX_LEVELS][LEVEL_ROWS][LEVEL_COLS]; // too big for the stack
-    memset(parsed, 0, sizeof(parsed));
-    int level = 0, row = 0;
-    bool level_has_bricks = false;
-    size_t i = 0;
+static const char* skip_blanks(const char* text) {
+    while (*text == ' ' || *text == '\t') {
+        ++text;
+    }
+    return text;
+}
 
-    while (i <= len && level < MAX_LEVELS) {
-        // collect one line
-        char line[LEVEL_COLS + 1];
-        int n = 0;
-        bool comment = false, separator = false, first = true;
-        while (i < len && text[i] != '\n') {
-            char c = text[i++];
-            if (c == '\r' || c == ' ' || c == '\t') {
-                continue;
-            }
-            if (first && c == '#') {
-                comment = true;
-            }
-            if (first && c == '-') {
-                separator = true;
-            }
-            first = false;
-            if (!comment && !separator && n < LEVEL_COLS) {
-                line[n++] = c;
-            }
-        }
-        bool at_end = i >= len;
-        ++i;
+// settings file
 
-        if (!comment && !separator && n > 0 && row < LEVEL_ROWS) {
-            for (int c = 0; c < n; ++c) {
-                parsed[level][row][c] = brick_from_char(line[c]);
-                level_has_bricks |= parsed[level][row][c] != 0;
-            }
-            ++row;
+// splits a "name = number" line, lowercasing the name. false for comments, blank lines and
+// anything else that doesn't fit the pattern
+static bool split_setting_line(const char* line, char name[NAME_MAX_LENGTH + 1], int* value) {
+    const char* c = skip_blanks(line);
+
+    int name_length = 0;
+    while (isalnum((unsigned char)*c) || *c == '_') {
+        if (name_length < NAME_MAX_LENGTH) {
+            name[name_length++] = (char)tolower((unsigned char)*c);
         }
-        bool level_ends = separator || (!comment && n == 0) || at_end;
-        if (level_ends && row > 0) {
-            if (level_has_bricks) {
-                ++level;
-            }
-            else {
-                memset(parsed[level], 0, sizeof(parsed[level]));
-            }
-            row = 0;
-            level_has_bricks = false;
+        ++c;
+    }
+    name[name_length] = '\0';
+
+    while (*c == ' ' || *c == '\t' || *c == '=') {
+        ++c;
+    }
+
+    bool negative = *c == '-';
+    if (negative) {
+        ++c;
+    }
+    if (!isdigit((unsigned char)*c)) {
+        return false;
+    }
+    int number = 0;
+    while (isdigit((unsigned char)*c)) {
+        if (number < 100000) { // stop growing long before it could overflow
+            number = number * 10 + (*c - '0');
         }
-        if (at_end) {
-            break;
+        ++c;
+    }
+    *value = negative ? -number : number;
+    return name_length > 0;
+}
+
+int config_parse_settings(config_t* config, const char* text, size_t length) {
+    int settings_applied = 0;
+    size_t position = 0;
+    char line[LINE_MAX_LENGTH];
+
+    while (read_line(text, length, &position, line, sizeof(line))) {
+        char name[NAME_MAX_LENGTH + 1];
+        int value;
+        if (!split_setting_line(line, name, &value)) {
+            continue;
+        }
+        const setting_t* setting = find_setting(name);
+        if (setting) {
+            *setting_value(config, setting) = clamp_int(value, setting->min, setting->max);
+            ++settings_applied;
         }
     }
-    if (level > 0) {
-        memcpy(cfg->levels, parsed, sizeof(parsed));
-        cfg->level_count = level;
+    return settings_applied;
+}
+
+// levels file
+
+typedef struct {
+    uint8_t levels[MAX_LEVELS][LEVEL_ROWS][LEVEL_COLUMNS];
+    int finished_levels;
+    int rows_in_level; // rows read so far for the level being read
+    bool level_has_bricks;
+} level_reader_t;
+
+static void add_level_row(level_reader_t* reader, const char* row_text, int row_length) {
+    if (reader->rows_in_level == LEVEL_ROWS) {
+        return; // extra rows are ignored
     }
-    return level;
+    uint8_t* row = reader->levels[reader->finished_levels][reader->rows_in_level];
+    for (int column = 0; column < row_length; ++column) {
+        row[column] = brick_from_char(row_text[column]);
+        if (row[column] != BRICK_NONE) {
+            reader->level_has_bricks = true;
+        }
+    }
+    ++reader->rows_in_level;
+}
+
+// a level with no bricks at all is dropped
+static void finish_level(level_reader_t* reader) {
+    if (reader->rows_in_level == 0) {
+        return;
+    }
+    if (reader->level_has_bricks) {
+        ++reader->finished_levels;
+    }
+    else {
+        memset(reader->levels[reader->finished_levels], BRICK_NONE, sizeof(reader->levels[0]));
+    }
+    reader->rows_in_level = 0;
+    reader->level_has_bricks = false;
+}
+
+// copies the line without blanks, keeping at most max_length characters. returns how many
+static int remove_blanks(const char* line, char* out, int max_length) {
+    int out_length = 0;
+    for (; *line && out_length < max_length; ++line) {
+        if (!is_blank(*line)) {
+            out[out_length++] = *line;
+        }
+    }
+    return out_length;
+}
+
+int config_parse_levels(config_t* config, const char* text, size_t length) {
+    static level_reader_t reader; // too big for the stack
+    memset(&reader, 0, sizeof(reader));
+    size_t position = 0;
+    char line[LINE_MAX_LENGTH];
+
+    while (reader.finished_levels < MAX_LEVELS &&
+           read_line(text, length, &position, line, sizeof(line))) {
+        char row_text[LEVEL_COLUMNS];
+        int row_length = remove_blanks(line, row_text, LEVEL_COLUMNS);
+
+        bool is_comment = row_length > 0 && row_text[0] == '#';
+        bool is_separator = row_length > 0 && row_text[0] == '-';
+        bool is_empty = row_length == 0;
+
+        if (is_comment) {
+            continue;
+        }
+        if (is_separator || is_empty) {
+            finish_level(&reader);
+            continue;
+        }
+        add_level_row(&reader, row_text, row_length);
+    }
+    finish_level(&reader); // the file can end without a separator
+
+    if (reader.finished_levels == 0) {
+        return 0;
+    }
+    memcpy(config->levels, reader.levels, sizeof(reader.levels));
+    config->level_count = reader.finished_levels;
+    return reader.finished_levels;
 }

@@ -1,146 +1,210 @@
-// tilt racing: steer between slower cars, the road speeds up the further you get
+// tilt racing: steer around slower cars. the road speeds up the further you get
 #include <string.h>
 
 #include "game.h"
 
-#define ROAD_L   70
-#define ROAD_W   180
-#define LANES    4
-#define LANE_W   (ROAD_W / LANES)
-#define CAR_W    16
-#define CAR_H    24
-#define CAR_Y    (CANVAS_H - CAR_H - 8)
-#define MAX_CARS 8
-#define SAFE_TICKS 90 // no collisions for a moment after a crash
+#define ROAD_LEFT           70
+#define ROAD_WIDTH          180
+#define LANES               4
+#define LANE_WIDTH          (ROAD_WIDTH / LANES)
+#define CAR_WIDTH           16
+#define CAR_HEIGHT          24
+#define PLAYER_Y            (CANVAS_HEIGHT - CAR_HEIGHT - 8)
+#define MAX_TRAFFIC         8
+#define TRAFFIC_SPEED       0.7f // relative to the road, so you catch up with traffic
+#define SAFE_TICKS          90   // no crashes for a moment after one
+#define LANE_MARK_SPACING   24
+#define SPEED_DISPLAY_SCALE 40 // road speed shown as km/h on screen
+
+typedef struct {
+    bool active;
+    float y; // top edge
+    int lane;
+    uint8_t color;
+} traffic_car_t;
 
 static struct {
-    float car_x, dist, next_spawn, speed_scale;
-    int lives, safe_timer;
-    struct {
-        bool active;
-        float y;
-        int lane;
-        uint8_t color;
-    } cars[MAX_CARS];
-    int last_lane;
-    uint32_t rng;
-} g;
+    float player_x; // left edge of your car
+    float distance; // how far you've driven, in pixels
+    float distance_to_next_car;
+    float speed_multiplier; // from the ball_speed setting
+    int lives;
+    int safe_timer; // ticks of not being able to crash left
+    traffic_car_t traffic[MAX_TRAFFIC];
+    int last_spawn_lane;
+    uint32_t random_state;
+} race;
 
+// starts slow and speeds up the further you get, up to a limit
 static float road_speed() {
-    float s = 2.0f + g.dist / 1800.0f;
-    return (s > 6.0f ? 6.0f : s) * g.speed_scale;
+    float speed = 2.0f + race.distance / 1800.0f;
+    if (speed > 6.0f) {
+        speed = 6.0f;
+    }
+    return speed * race.speed_multiplier;
 }
 
-static void racing_init(const config_t* cfg, uint32_t seed) {
-    memset(&g, 0, sizeof(g));
-    g.rng = seed | 1u;
-    g.lives = cfg->racing_lives;
-    g.speed_scale = cfg->ball_speed / 100.0f;
-    g.car_x = ROAD_L + (ROAD_W - CAR_W) / 2.0f;
-    g.next_spawn = 60;
-    g.last_lane = -1;
+static float lane_car_x(int lane) {
+    return ROAD_LEFT + lane * LANE_WIDTH + (LANE_WIDTH - CAR_WIDTH) / 2.0f;
 }
 
-static void spawn_car() {
-    static const uint8_t colors[] = {C_RED, C_YELLOW, C_CYAN, C_MAGENTA, C_ORANGE, C_WHITE};
-    for (int i = 0; i < MAX_CARS; ++i) {
-        if (g.cars[i].active) {
+static void racing_start(const config_t* config, uint32_t random_seed) {
+    memset(&race, 0, sizeof(race));
+    race.random_state = random_seed | 1u;
+    race.lives = config->racing_lives;
+    race.speed_multiplier = config->ball_speed / 100.0f;
+    race.player_x = ROAD_LEFT + (ROAD_WIDTH - CAR_WIDTH) / 2.0f;
+    race.distance_to_next_car = 60;
+    race.last_spawn_lane = -1;
+}
+
+// never two cars in a row in the same lane, so there is always a way through
+static int pick_spawn_lane() {
+    int lane = (int)random_below(&race.random_state, LANES);
+    if (lane == race.last_spawn_lane) {
+        int shift = 1 + (int)random_below(&race.random_state, LANES - 1);
+        lane = (lane + shift) % LANES;
+    }
+    race.last_spawn_lane = lane;
+    return lane;
+}
+
+static void spawn_traffic_car() {
+    static const uint8_t colors[] = {COLOR_RED,     COLOR_YELLOW, COLOR_CYAN,
+                                     COLOR_MAGENTA, COLOR_ORANGE, COLOR_WHITE};
+    for (int i = 0; i < MAX_TRAFFIC; ++i) {
+        traffic_car_t* car = &race.traffic[i];
+        if (car->active) {
             continue;
         }
-        int lane = (int)(rng_next(&g.rng) % LANES);
-        if (lane == g.last_lane) { // never two in a row in one lane: always leaves a way through
-            lane = (lane + 1 + (int)(rng_next(&g.rng) % (LANES - 1))) % LANES;
-        }
-        g.last_lane = lane;
-        g.cars[i].active = true;
-        g.cars[i].lane = lane;
-        g.cars[i].y = PLAY_TOP - CAR_H;
-        g.cars[i].color = colors[rng_next(&g.rng) % (sizeof(colors) / sizeof(colors[0]))];
+        car->active = true;
+        car->lane = pick_spawn_lane();
+        car->y = PLAY_TOP - CAR_HEIGHT; // just above the screen
+        car->color = colors[random_below(&race.random_state, sizeof(colors))];
         return;
     }
 }
 
-static game_result_t racing_step(const ctl_t* ctl, uint32_t* sfx) {
-    g.car_x = ROAD_L + 2 + (ctl->x + 1.0f) * 0.5f * (ROAD_W - CAR_W - 4);
-    float speed = road_speed();
-    g.dist += speed;
-    if (g.safe_timer > 0) {
-        g.safe_timer--;
+static void spawn_traffic_when_due(float speed) {
+    race.distance_to_next_car -= speed;
+    if (race.distance_to_next_car <= 0) {
+        spawn_traffic_car();
+        // spaced out enough to change lanes in between
+        race.distance_to_next_car = 95.0f + (float)random_below(&race.random_state, 60);
     }
+}
 
-    g.next_spawn -= speed;
-    if (g.next_spawn <= 0) {
-        spawn_car();
-        g.next_spawn = 95.0f + (float)(rng_next(&g.rng) % 60); // room to change lanes
-    }
+static bool hits_player(const traffic_car_t* car) {
+    return boxes_overlap(race.player_x, PLAYER_Y, CAR_WIDTH, CAR_HEIGHT, lane_car_x(car->lane),
+                         car->y, CAR_WIDTH, CAR_HEIGHT);
+}
 
-    for (int i = 0; i < MAX_CARS; ++i) {
-        if (!g.cars[i].active) {
+static game_result_t move_traffic(float speed, uint32_t* sounds) {
+    for (int i = 0; i < MAX_TRAFFIC; ++i) {
+        traffic_car_t* car = &race.traffic[i];
+        if (!car->active) {
             continue;
         }
-        g.cars[i].y += speed * 0.7f; // traffic moves forward too, just slower than you
-        if (g.cars[i].y > CANVAS_H) {
-            g.cars[i].active = false;
+        car->y += speed * TRAFFIC_SPEED;
+        if (car->y > CANVAS_HEIGHT) {
+            car->active = false; // passed
             continue;
         }
-        float x = ROAD_L + g.cars[i].lane * LANE_W + (LANE_W - CAR_W) / 2.0f;
-        bool overlap = g.car_x < x + CAR_W && g.car_x + CAR_W > x && CAR_Y < g.cars[i].y + CAR_H &&
-                       CAR_Y + CAR_H > g.cars[i].y;
-        if (overlap && g.safe_timer == 0) {
-            g.cars[i].active = false;
-            *sfx |= SFX_BIT(SFX_CRASH);
-            if (--g.lives <= 0) {
+        if (race.safe_timer == 0 && hits_player(car)) {
+            car->active = false;
+            *sounds |= SFX_BIT(SFX_CRASH);
+            race.lives--;
+            if (race.lives <= 0) {
                 return GAME_LOST;
             }
-            g.safe_timer = SAFE_TICKS;
+            race.safe_timer = SAFE_TICKS;
         }
     }
     return GAME_RUNNING;
 }
 
+static game_result_t racing_step(const game_input_t* input, uint32_t* sounds) {
+    race.player_x =
+        stick_to_range(input->stick_x, ROAD_LEFT + 2, ROAD_LEFT + ROAD_WIDTH - CAR_WIDTH - 2);
+
+    float speed = road_speed();
+    race.distance += speed;
+    if (race.safe_timer > 0) {
+        race.safe_timer--;
+    }
+
+    spawn_traffic_when_due(speed);
+    return move_traffic(speed, sounds);
+}
+
+static void draw_road() {
+    canvas_rect(0, PLAY_TOP, CANVAS_WIDTH, PLAY_HEIGHT, COLOR_DARK_GREEN); // grass
+    canvas_rect(ROAD_LEFT, PLAY_TOP, ROAD_WIDTH, PLAY_HEIGHT, COLOR_DARK_GRAY);
+    canvas_rect(ROAD_LEFT - 3, PLAY_TOP, 3, PLAY_HEIGHT, COLOR_WHITE);
+    canvas_rect(ROAD_LEFT + ROAD_WIDTH, PLAY_TOP, 3, PLAY_HEIGHT, COLOR_WHITE);
+
+    // dashed lane lines, moving down the screen as you drive
+    int scroll = (int)race.distance % LANE_MARK_SPACING;
+    for (int lane = 1; lane < LANES; ++lane) {
+        int x = ROAD_LEFT + lane * LANE_WIDTH - 1;
+        for (int y = PLAY_TOP - LANE_MARK_SPACING + scroll; y < CANVAS_HEIGHT;
+             y += LANE_MARK_SPACING) {
+            int top = y < PLAY_TOP ? PLAY_TOP : y; // don't draw over the status bar
+            canvas_rect(x, top, 2, y + LANE_MARK_SPACING / 2 - top, COLOR_GRAY);
+        }
+    }
+}
+
 static void draw_car(int x, int y, uint8_t color) {
-    canvas_rect(x, y, CAR_W, CAR_H, color);
-    canvas_rect(x + 2, y + 5, CAR_W - 4, 5, C_DKBLUE);  // windscreen
-    canvas_rect(x + 2, y + 17, CAR_W - 4, 3, C_DKBLUE); // rear window
-    canvas_rect(x - 1, y + 3, 2, 5, C_BLACK);           // wheels
-    canvas_rect(x + CAR_W - 1, y + 3, 2, 5, C_BLACK);
-    canvas_rect(x - 1, y + 16, 2, 5, C_BLACK);
-    canvas_rect(x + CAR_W - 1, y + 16, 2, 5, C_BLACK);
+    canvas_rect(x, y, CAR_WIDTH, CAR_HEIGHT, color);
+    canvas_rect(x + 2, y + 5, CAR_WIDTH - 4, 5, COLOR_DARK_BLUE);  // windscreen
+    canvas_rect(x + 2, y + 17, CAR_WIDTH - 4, 3, COLOR_DARK_BLUE); // rear window
+    int left_wheels_x = x - 1, right_wheels_x = x + CAR_WIDTH - 1;
+    canvas_rect(left_wheels_x, y + 3, 2, 5, COLOR_BLACK);
+    canvas_rect(right_wheels_x, y + 3, 2, 5, COLOR_BLACK);
+    canvas_rect(left_wheels_x, y + 16, 2, 5, COLOR_BLACK);
+    canvas_rect(right_wheels_x, y + 16, 2, 5, COLOR_BLACK);
+}
+
+static void draw_traffic() {
+    for (int i = 0; i < MAX_TRAFFIC; ++i) {
+        const traffic_car_t* car = &race.traffic[i];
+        // cars still entering would overlap the status bar
+        if (car->active && car->y >= PLAY_TOP) {
+            draw_car((int)lane_car_x(car->lane), (int)car->y, car->color);
+        }
+    }
+}
+
+static void draw_lives_and_speed() {
+    for (int life = 0; life < race.lives; ++life) {
+        canvas_rect(6 + life * 9, PLAY_TOP + 5, 6, 6, COLOR_RED);
+    }
+    canvas_text(CANVAS_WIDTH - 62, PLAY_TOP + 5, "KM/H", 1, COLOR_WHITE);
+    canvas_number(CANVAS_WIDTH - 34, PLAY_TOP + 5, (int)(road_speed() * SPEED_DISPLAY_SCALE), 1,
+                  COLOR_WHITE);
 }
 
 static void racing_draw() {
-    canvas_rect(0, PLAY_TOP, CANVAS_W, PLAY_H, C_DKGREEN);
-    canvas_rect(ROAD_L, PLAY_TOP, ROAD_W, PLAY_H, C_DKGRAY);
-    canvas_rect(ROAD_L - 3, PLAY_TOP, 3, PLAY_H, C_WHITE);
-    canvas_rect(ROAD_L + ROAD_W, PLAY_TOP, 3, PLAY_H, C_WHITE);
-    int scroll = (int)g.dist % 24;
-    for (int lane = 1; lane < LANES; ++lane) {
-        for (int y = PLAY_TOP - 24 + scroll; y < CANVAS_H; y += 24) {
-            int top = y < PLAY_TOP ? PLAY_TOP : y;
-            canvas_rect(ROAD_L + lane * LANE_W - 1, top, 2, y + 12 - top, C_GRAY);
-        }
+    draw_road();
+    draw_traffic();
+
+    bool blink_off = race.safe_timer > 0 && (race.safe_timer / 6) % 2 == 1;
+    if (!blink_off) { // your car blinks for a moment after a crash
+        draw_car((int)race.player_x, PLAYER_Y, COLOR_GREEN);
     }
-    for (int i = 0; i < MAX_CARS; ++i) {
-        if (g.cars[i].active && g.cars[i].y + CAR_H > PLAY_TOP) {
-            int y = (int)g.cars[i].y;
-            if (y >= PLAY_TOP) { // don't draw over the status bar while entering
-                draw_car(ROAD_L + g.cars[i].lane * LANE_W + (LANE_W - CAR_W) / 2, y, g.cars[i].color);
-            }
-        }
-    }
-    if (g.safe_timer == 0 || (g.safe_timer / 6) % 2 == 0) { // blinks after a crash
-        draw_car((int)g.car_x, CAR_Y, C_GREEN);
-    }
-    for (int i = 0; i < g.lives; ++i) {
-        canvas_rect(6 + i * 9, PLAY_TOP + 5, 6, 6, C_RED);
-    }
-    canvas_text(CANVAS_W - 62, PLAY_TOP + 5, "KM/H", 1, C_WHITE);
-    canvas_number(CANVAS_W - 34, PLAY_TOP + 5, (int)(road_speed() * 40), 1, C_WHITE);
+    draw_lives_and_speed();
 }
 
 static int racing_score() {
-    return (int)(g.dist / 10.0f);
+    return (int)(race.distance / 10.0f);
 }
 
-const game_def_t racing_game = {"TILT RACING", "DISTANCE", racing_init, racing_step, racing_draw,
-                                racing_score};
+const game_t racing_game = {
+    .name = "TILT RACING",
+    .score_label = "DISTANCE",
+    .start = racing_start,
+    .step = racing_step,
+    .draw = racing_draw,
+    .score = racing_score,
+};

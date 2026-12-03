@@ -194,48 +194,15 @@ static void core1_main() {
 }
 
 void video_init() {
-    video_clear(COLOR_BLACK);
+    memset(video_fb, 0, sizeof(video_fb)); // black
     hstx_init();
     dma_init();
     multicore_launch_core1(core1_main);
-}
-
-uint32_t video_frame_count() {
-    return frame_count;
 }
 
 void video_wait_vblank() {
     uint32_t start = frame_count;
     while (frame_count == start) {
         tight_loop_contents();
-    }
-}
-
-void video_clear(uint8_t color) {
-    memset(video_fb, color, sizeof(video_fb));
-}
-
-void video_fill_rect(int x, int y, int w, int h, uint8_t color) {
-    // clip to screen
-    if (x < 0) {
-        w += x;
-        x = 0;
-    }
-    if (y < 0) {
-        h += y;
-        y = 0;
-    }
-    if (x + w > VIDEO_WIDTH) {
-        w = VIDEO_WIDTH - x;
-    }
-    if (y + h > VIDEO_HEIGHT) {
-        h = VIDEO_HEIGHT - y;
-    }
-    if (w <= 0 || h <= 0) {
-        return;
-    }
-
-    for (int row = y; row < y + h; ++row) {
-        memset(&video_fb[row * VIDEO_WIDTH + x], color, w);
     }
 }
