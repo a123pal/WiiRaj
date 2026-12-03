@@ -10,19 +10,22 @@
 
 typedef struct {
     const char* name; // as written in WIIRAJ.CFG
-    size_t offset;    // where the value lives in config_t
+    size_t offset;    // where the value lives in config_t, must be an int field
     int default_value, min, max;
 } setting_t;
 
-#define SETTING(field, default_value, min, max)                                                    \
-    {#field, offsetof(config_t, field), default_value, min, max}
-
 static const setting_t settings[] = {
-    SETTING(ball_speed, 100, 50, 200), SETTING(paddle_size, 100, 50, 200),
-    SETTING(ai_skill, 100, 50, 200),   SETTING(pong_win, 7, 1, 21),
-    SETTING(hockey_win, 5, 1, 15),     SETTING(breakout_lives, 3, 1, 9),
-    SETTING(racing_lives, 3, 1, 9),    SETTING(tilt_gain, 180, 50, 400),
-    SETTING(tilt_invert_x, 0, 0, 1),   SETTING(tilt_invert_y, 0, 0, 1),
+    // name in WIIRAJ.CFG, where it's stored, default, min, max
+    {"ball_speed", offsetof(config_t, ball_speed), 100, 50, 200},
+    {"paddle_size", offsetof(config_t, paddle_size), 100, 50, 200},
+    {"ai_skill", offsetof(config_t, ai_skill), 100, 50, 200},
+    {"pong_win", offsetof(config_t, pong_win), 7, 1, 21},
+    {"hockey_win", offsetof(config_t, hockey_win), 5, 1, 15},
+    {"breakout_lives", offsetof(config_t, breakout_lives), 3, 1, 9},
+    {"racing_lives", offsetof(config_t, racing_lives), 3, 1, 9},
+    {"tilt_gain", offsetof(config_t, tilt_gain), 180, 50, 400},
+    {"tilt_invert_x", offsetof(config_t, tilt_invert_x), 0, 0, 1},
+    {"tilt_invert_y", offsetof(config_t, tilt_invert_y), 0, 0, 1},
 };
 #define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
 
